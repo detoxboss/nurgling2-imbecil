@@ -70,7 +70,9 @@ public class TransferToPiles implements Action{
                             }
                             witems = getMatchingItems(gui);
                             int size = witems.size();
-                            new OpenTargetContainer("Stockpile", target).run(gui);
+                            // Only fails on horseback (OpenTargetContainer.openMounted): skip a pile it can't reach.
+                            if (!new OpenTargetContainer("Stockpile", target).run(gui).IsSuccess())
+                                break;
                             int target_size = Math.min(size,gui.getStockpile().getFreeSpace());
                             if(target_size>0) {
                                 transfer(gui, target_size);
@@ -97,7 +99,9 @@ public class TransferToPiles implements Action{
                     while (pile.ngob.getModelAttribute() != 31) {
                         witems = getMatchingItems(gui);
                         int size = witems.size();
-                        new OpenTargetContainer("Stockpile", pile).run(gui);
+                        // Only fails on horseback (OpenTargetContainer.openMounted): leave this pile, make another.
+                        if (!new OpenTargetContainer("Stockpile", pile).run(gui).IsSuccess())
+                            break;
                         int target_size = Math.min(size, gui.getStockpile().getFreeSpace());
                         if (target_size > 0) {
                             transfer(gui, target_size);
@@ -117,7 +121,8 @@ public class TransferToPiles implements Action{
         NUtils.addTask(new WaitStockpile(true));
         int fullSize = gui.getInventory().getItems().size();
         // Stockpile.put() lets the server pick which copies go: a filtered load goes one at a time
-        if(th>1 || filter != null || sameCategoryItemPresent(gui)) {
+        // ...and so does one with a kept item in the inventory, which the server could pick
+        if(th>1 || filter != null || sameCategoryItemPresent(gui) || gui.keptItems.anyHeld()) {
             for (int i = 0; i < target_size; i++) {
                 {
                     witems = getMatchingItems(gui);

@@ -945,7 +945,8 @@ public class MCache implements MapSource {
 	public RenderTree.Node getnolcut(NOverlay nol, Coord cc) {
 		Integer id = nol.id;
 		boolean requpd = nol.requpdate2;
-		if((areas.get(id)!= null && areas.get(id).grids_id.contains(this.id)) || NMapView.isCustom(id))
+		if((areas.get(id)!= null && areas.get(id).grids_id.contains(this.id)) || NMapView.isCustom(id)
+		   || (nol instanceof nurgling.overlays.map.NLevelPlanOverlay))
 		{
 			Cut cut = geticut(cc);
 			// Fetch first: picking up a finished mesh bumps meshver.
@@ -1011,6 +1012,24 @@ public class MCache implements MapSource {
 		       (((nc.y < 0) && (cc.y == 0)) || ((nc.y > 0) && (cc.y == cutn.y - 1)) || (nc.y == 0)))
 		    {
 			geticut(Coord.of(cc)).invalidate();
+		    }
+		}
+	    }
+	}
+
+	/* nurgling: ivneigh for a remembered-ground cache (putgrid): the
+	 * terrain meshes alone, and only of the cuts that hold one, so no
+	 * flavor objects are made for ground nobody stands on. */
+	void ivneighmesh(Coord nc) {
+	    Coord cc = new Coord();
+	    for(cc.y = 0; cc.y < cutn.y; cc.y++) {
+		for(cc.x = 0; cc.x < cutn.x; cc.x++) {
+		    if((((nc.x < 0) && (cc.x == 0)) || ((nc.x > 0) && (cc.x == cutn.x - 1)) || (nc.x == 0)) &&
+		       (((nc.y < 0) && (cc.y == 0)) || ((nc.y > 0) && (cc.y == cutn.y - 1)) || (nc.y == 0)))
+		    {
+			Cut cut = geticut(Coord.of(cc));
+			if(cut.mesh.held())
+			    cut.mesh.rebuild();
 		    }
 		}
 	    }
@@ -1338,11 +1357,16 @@ public class MCache implements MapSource {
 		trim(ul, lr);
 	    }
 	} else if(type == 2) {
+	    /* nurgling: count the server's whole-map drops (teleports); trimall() is also called locally. */
+	    mapresetseq++;
 	    synchronized(this) {
 		trimall();
 	    }
 	}
     }
+
+    /** nurgling: bumped each time the server drops the whole map, which it does on a teleport. */
+    public volatile int mapresetseq = 0;
 
     /* Apparently, the values of thread-locals don't necessarily
      * become unreachable just because the thread-local itself becomes
@@ -1735,6 +1759,67 @@ public class MCache implements MapSource {
 	    tiles[i] = new SoftReference<>(tile = set.tfac().create(i, set));
 	}
 	return(tile);
+    }
+
+    /* nurgling: remembered ground (nurgling.render.remembered.RecallMap)
+     * keeps a cache of its own, filled from the map file and never from
+     * the server. These put a recorded grid in and take it out again. */
+    public void settileset(int id, Indir<Resource> res) {
+	cktileid(id);
+	sets[id] = res;
+    }
+
+    public void putgrid(Grid g) {
+	List<Pair<Grid, Coord>> neigh = new ArrayList<>();
+	synchronized(grids) {
+	    Grid prev = grids.put(g.gc, g);
+	    if(prev != null)
+		prev.dispose();
+	    synchronized(req) {
+		req.remove(g.gc);
+	    }
+	    for(int y = -1; y <= 1; y++) {
+		for(int x = -1; x <= 1; x++) {
+		    if((x == 0) && (y == 0))
+			continue;
+		    Coord ic = Coord.of(x, y);
+		    Grid ng = grids.get(g.gc.add(ic));
+		    if(ng != null)
+			neigh.add(new Pair<>(ng, ic.inv()));
+		}
+	    }
+	    gridwait.wnotify();
+	}
+	/* The neighbours' edge cuts read this grid's tiles; outside the
+	 * grids monitor, as a cut's rebuild takes its own. */
+	for(Pair<Grid, Coord> n : neigh)
+	    n.a.ivneighmesh(n.b);
+    }
+
+    public void dropgrid(Coord gc) {
+	Grid g;
+	synchronized(grids) {
+	    g = grids.remove(gc);
+	    synchronized(req) {
+		req.remove(gc);
+	    }
+	}
+	if(g != null)
+	    g.dispose();
+    }
+
+    /* The grids asked for and not had: a cache that is never sent
+     * (sendreqs) only collects them. */
+    public int pendingreqs() {
+	synchronized(req) {
+	    return(req.size());
+	}
+    }
+
+    public void clearreqs() {
+	synchronized(req) {
+	    req.clear();
+	}
     }
 
     public boolean meshes() {

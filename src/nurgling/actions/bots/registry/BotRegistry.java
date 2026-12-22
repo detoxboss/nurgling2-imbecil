@@ -30,7 +30,8 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public class BotRegistry {
-    private static final List<BotDescriptor> bots = new ArrayList<>();
+    // Copy-on-write: plugins may register while the UI thread is reading the list.
+    private static final List<BotDescriptor> bots = new java.util.concurrent.CopyOnWriteArrayList<>();
     // Declared before the static block below, which fills it.
     private static final Map<BotDescriptor.BotType, List<String>> groupOrder = new EnumMap<>(BotDescriptor.BotType.class);
 
@@ -178,6 +179,7 @@ public class BotRegistry {
         bots.add(new BotDescriptor("wrap", BotDescriptor.BotType.PRODUCTIONS, "Wrap Action", "Wraps items.", true, true, WrapAction.class, "wrap", true));
         bots.add(new BotDescriptor("bonestoash", BotDescriptor.BotType.PRODUCTIONS, "Bone Ash", "Burns bones to ash.", true, true, BoneAshAction.class, "bonestoash", true));
         bots.add(new BotDescriptor("ash", BotDescriptor.BotType.PRODUCTIONS, "Block Ash", "Blocks ash.", true, true, BlockAshAction.class, "ash", false));
+        bots.add(new BotDescriptor("ovenash", BotDescriptor.BotType.PRODUCTIONS, "bot.ovenash.title", "bot.ovenash.desc", true, true, OvenAshAction.class, "ovenash", false));
         bots.add(new BotDescriptor("lye", BotDescriptor.BotType.PRODUCTIONS, "Lye Boiler", "Boils lye.", true, true, LyeBoiler.class, "lye", false));
         bots.add(new BotDescriptor("steel", BotDescriptor.BotType.PRODUCTIONS, "Steel Action", "Makes steel.", true, true, SteelAction.class, "steel", false));
         bots.add(new BotDescriptor("fineryforge", BotDescriptor.BotType.PRODUCTIONS, "Forging ", "Forging.", true, true, FFAction.class, "fineryforge", false));
@@ -201,6 +203,7 @@ public class BotRegistry {
         bots.add(new BotDescriptor("combatdist", BotDescriptor.BotType.BATTLE, "Combat Distance Tool", "Opens a window to manage combat distance. Shows current distance to target, allows manual distance input, and auto-calculates optimal kiting distance based on enemy type and vehicle.", false, true, CombatDistanceTool.class, "combatdist", false));
         bots.add(new BotDescriptor("combatreactortool", BotDescriptor.BotType.BATTLE, "Combat Reactor", "Configure and start/stop the combat reactor (auto-defense + manual attack recommender for Quick Barrage/Full Circle/Sting).", false, true, CombatReactorTool.class, "combatreactor", false));
         bots.add(new BotDescriptor("quickbarrage", BotDescriptor.BotType.BATTLE, "bot.quickbarrage.title", "bot.quickbarrage.desc", false, true, QuickBarrageBot.class, "quickbarrage", false));
+        bots.add(new BotDescriptor("shoottarget", BotDescriptor.BotType.BATTLE, "bot.shoottarget.title", "bot.shoottarget.desc", false, true, ShootTarget.class, "shoottarget", false));
 
         // FARMING
         bots.add(new BotDescriptor("turnip", BotDescriptor.BotType.FARMING, "Turnip Farmer", "Automatically harvests and replants turnips.", true, true, nurgling.actions.bots.farmers.TurnipsFarmer.class, "turnip", false));
@@ -373,10 +376,24 @@ public class BotRegistry {
         bots.add(new BotDescriptor("test8", BotDescriptor.BotType.TOOLS, "Test 8", "Debug test 8.", false, true, TESTpf.class, "test8", false));
         bots.add(new BotDescriptor("test9", BotDescriptor.BotType.TOOLS, "Test 9", "Debug test 9.", false, true, TESTAvalaible.class, "test9", false));
         bots.add(new BotDescriptor("test12", BotDescriptor.BotType.TOOLS, "Test 12", "Debug test 12.", false, true, TestBot.class, "test12", false));
+        bots.add(new BotDescriptor("lanternstand_probe", BotDescriptor.BotType.TOOLS, "Lanternstand Probe", "Logs overlays, sprite data and attributes of every lantern stand in view to lanternstand_probe.txt.", false, true, TESTLanternstandProbe.class, "test2", false));
+        bots.add(new BotDescriptor("cheeserack_probe", BotDescriptor.BotType.TOOLS, "Cheese Rack Probe", "Logs overlays, shelves, the tile under each cheese rack in view and the trays of an open rack window to cheese_rack_probe.txt.", false, true, nurgling.actions.test.TESTCheeseRackProbe.class, "test2", false));
         bots.add(new BotDescriptor("chunknav_navigator", BotDescriptor.BotType.TOOLS, "ChunkNav Navigator", "Opens UI to navigate to areas using chunk-based navigation.", false, true, ChunkNavNavigatorBot.class, "test14", false));
-        bots.add(new BotDescriptor("navstresstest", BotDescriptor.BotType.TOOLS, "Navigation Stress Test", "Continuously tests chunk navigation between random areas. Results saved to JSON file.", false, true, NavigationStressTest.class, "test15", true));
+        bots.add(new BotDescriptor("navstresstest", BotDescriptor.BotType.TOOLS, "Navigation Stress Test", "Continuously tests chunk navigation between random areas. Results saved to JSON file.", false, true, NavigationStressTest.class, "test16", true));
+        bots.add(new BotDescriptor("navareatest", BotDescriptor.BotType.TOOLS, "Area Navigation Test", "Walks between reachable areas in several orders, plus areas that cannot be reached, which must fail cleanly. Log saved under nav_test/.", false, true, AreaNavigationTest.class, "test15", false,
+                Map.of("reachable", 5, "unavailable", 3, "maxCostTiles", 600, "seed", 20261114)));
         //bots.add(new BotDescriptor("testzonepatroller", BotDescriptor.BotType.UTILS, "Test Zone Patroller", "Patrols 15 test zones (test1-test15) every 30 minutes, returning to test16 between cycles.", true, true, TestZonePatroller.class, "worldexplorer", false));
+        // TOOLS - large fields (testing): farmers for fields bigger than the view, one per crop
+        for (Map.Entry<String, String> c : nurgling.actions.bots.largefields.LargeFieldFarmer.crops().entrySet())
+            bots.add(new BotDescriptor("lf_" + c.getKey(), BotDescriptor.BotType.TOOLS, "Large Field: " + c.getValue(),
+                    "Harvests and replants " + c.getValue() + " fields of any size, block by block, walking to the seed and put areas whenever the inventory fills. Uses the same areas as the regular " + c.getValue() + " farmer. Every " + c.getValue() + " crop area is farmed. Testing.",
+                    false, true, nurgling.actions.bots.largefields.LargeFieldFarmer.class, c.getKey(), false, Map.of("crop", c.getKey())));
         bots.add(new BotDescriptor("collect_silkworm_eggs_by_quality", BotDescriptor.BotType.TOOLS, "Collect Best Silkworm Eggs", "Collects highest quality silkworm eggs from containers in selected area. Considers individual egg quality within stacks.", false, true, CollectHighestQualitySilkwormEggs.class, "test35", false));
+        bots.add(new BotDescriptor("bard", BotDescriptor.BotType.TOOLS, "bot.bard.title", "bot.bard.desc", false, true, nurgling.actions.bots.Bard.class, "bard", false));
+        bots.add(new BotDescriptor("band", BotDescriptor.BotType.TOOLS, "bot.band.title", "bot.band.desc", false, true, nurgling.actions.bots.Band.class, "band", false));
+        bots.add(new BotDescriptor("ear", BotDescriptor.BotType.TOOLS, "bot.ear.title", "bot.ear.desc", false, true, nurgling.actions.bots.Ear.class, "ear", false));
+        bots.add(new BotDescriptor("play_song", BotDescriptor.BotType.TOOLS, "bot.play_song.title", "bot.play_song.desc", true, false, nurgling.actions.bots.PlaySongStep.class, "bard", false,
+                Map.of("song", "", "instrument", "Any", "tempo", 100, "times", 1)).stepSettings(nurgling.widgets.bots.PlaySongStepSettings::new));
 
         // BOT MENU GROUPS: sub-headings inside each folder. Groups appear in the order they are
         // first named here; bots inside a group are sorted by name. A bot left out lands in its
@@ -388,7 +405,7 @@ public class BotRegistry {
         group("metal", "smelter", "steel", "fineryforge");
         group("food", "backer", "dryedfish", "fishroast", "pickling", "grapejuicer", "smoking", "gelatin");
         group("animal_products", "butcher", "hides", "leather", "bonestoash");
-        group("materials", "brick", "tarkiln", "branch", "ash", "lye", "wrap", "tabaco");
+        group("materials", "brick", "tarkiln", "branch", "ash", "ovenash", "lye", "wrap", "tabaco");
         group("silk", "mulberry_leaf_refiller", "silk_production");
         group("special_farms", "irrlight", "smokering", "ugardenpot");
 
@@ -415,8 +432,13 @@ public class BotRegistry {
         group("storage", "chest", "lchest", "cupboard", "crate", "barrel", "stone_casket", "cellar");
         group("workstations", "kiln", "tarkilnb", "smoke_shed", "ttub", "dframe", "htable", "cheese_rack");
 
+        List<String> largeFields = new ArrayList<>();
+        for (String id : nurgling.actions.bots.largefields.LargeFieldFarmer.crops().keySet())
+            largeFields.add("lf_" + id);
+        group("large_fields", largeFields.toArray(new String[0]));
         group("tools", "chunknav_navigator", "test2", "collect_silkworm_eggs_by_quality");
-        group("developer", "test1", "test4", "test5", "test7", "test8", "test9", "test12", "navstresstest");
+        group("music", "bard", "band", "ear");
+        group("developer", "test1", "test4", "test5", "test7", "test8", "test9", "test12", "lanternstand_probe", "cheeserack_probe", "navstresstest");
     }
 
     private static void group(String key, String... ids) {
@@ -436,6 +458,19 @@ public class BotRegistry {
     /** Group keys of a bot menu folder, in display order (without the trailing "Other" group). */
     public static List<String> groupsOf(BotDescriptor.BotType type) {
         return Collections.unmodifiableList(groupOrder.getOrDefault(type, Collections.emptyList()));
+    }
+
+    /**
+     * Adds a bot from outside the client (a plugin). It shows wherever its flags allow, like the built-in
+     * ones. Returns false, adding nothing, when a bot with that id already exists.
+     */
+    public static synchronized boolean register(BotDescriptor bot) {
+        if (byId(bot.id) != null) {
+            System.err.println("[BotRegistry] not registering '" + bot.id + "': the id is taken");
+            return false;
+        }
+        bots.add(bot);
+        return true;
     }
 
     public static BotDescriptor byId(String id) {

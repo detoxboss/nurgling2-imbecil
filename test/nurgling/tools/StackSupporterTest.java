@@ -120,6 +120,42 @@ class StackSupporterTest {
     }
 
     /**
+     * Regression coverage for the 2026-12-22 sync's conflict resolution: upstream's new
+     * isStackable(String containerCap, String name) overload (added so isFullFor()/hasRoomFor()
+     * can ask "does this stack in a container with this caption" before the container is open)
+     * must resolve through the same DB-first/static-fallback path as the NInventory-based
+     * overload, not a second, parallel static-only implementation. With no database in this
+     * harness (NCore.databaseManager stays null, same as every other test in this file),
+     * stackSizeInfo() always returns null, so every call here exercises the real fallback to
+     * isStackableByName() - the same production path, not a mock of it.
+     */
+    @Test
+    void twoArgOverloadFallsThroughToTheSameStaticAnswerAsIsStackableByName() {
+        assertTrue(StackSupporter.isStackable((String) null, "Reeds"));
+        assertFalse(StackSupporter.isStackable((String) null, "Wolf's Claw"));
+        assertFalse(StackSupporter.isStackable((String) null, "Onion"));
+    }
+
+    /**
+     * Context/substring vetoes run unconditionally in the two-arg overload too, keyed off the
+     * caption parameter directly rather than a resolved Window - this is what lets isFullFor()/
+     * hasRoomFor() ask before a container is even open.
+     */
+    @Test
+    void twoArgOverloadAppliesContainerCaptionVetoes() {
+        // "Smith's Smelter" is in unstackableContainers; Reeds is otherwise stackable (size 4).
+        assertTrue(StackSupporter.isStackableByName("Reeds"));
+        assertFalse(StackSupporter.isStackable("Smith's Smelter", "Reeds"),
+            "an otherwise-stackable item must not stack inside a vetoed container caption");
+        // The substring/exact-name vetoes don't depend on the caption at all.
+        assertFalse(StackSupporter.isStackable((String) null, "Silkworm"));
+        assertFalse(StackSupporter.isStackable((String) null, "Tick"));
+        assertFalse(StackSupporter.isStackable((String) null, "Dried Filet of Something"));
+        // A null caption (container not open yet) must not itself veto an ordinary item/container.
+        assertTrue(StackSupporter.isStackable((String) null, "Reeds"));
+    }
+
+    /**
      * The static-only view migration 15 seeds and reconciles from must agree with the per-name
      * static methods, and must carry the corrections above.
      */

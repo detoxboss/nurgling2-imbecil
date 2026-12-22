@@ -337,6 +337,32 @@ public class NUtils
         }
     }
 
+    /**
+     * Like {@link #lift}, but gives up after {@code timeoutMs} instead of waiting forever for the object to come up,
+     * and then cancels the lift cursor. True when the object is in the character's hands.
+     */
+    public static boolean tryLift(Gob gob, long timeoutMs) throws InterruptedException {
+        getGameUI().ui.rcvr.rcvmsg(getUI().getMenuGridId(), "act", "carry");
+        getGameUI().map.wdgmsg("click", Coord.z, gob.rc.floor(posres), 1, 0, 0, (int) gob.id, gob.rc.floor(posres),
+                0, -1);
+        final WaitLifted lifted = new WaitLifted(gob);
+        final long deadline = System.currentTimeMillis() + timeoutMs;
+        final boolean[] ok = {false};
+        getUI().core.addTask(new nurgling.tasks.NTask() {
+            @Override
+            public boolean check() {
+                if (lifted.check()) {
+                    ok[0] = true;
+                    return true;
+                }
+                return System.currentTimeMillis() > deadline;
+            }
+        });
+        if (!ok[0] && player() != null)
+            getGameUI().map.wdgmsg("click", Coord.z, player().rc.floor(posres), 3, 0);
+        return ok[0];
+    }
+
     public static void lift(
             Gob gob
     )
@@ -362,8 +388,11 @@ public class NUtils
             Coord2d pos
     )
             throws InterruptedException {
-        getGameUI().ui.rcvr.rcvmsg(getUI().getMenuGridId(), "act", "mine");
-        getGameUI().map.wdgmsg("click", Coord.z, pos.floor(posres), 1, 0, 0);
+        NGameUI gui = getGameUI();
+        if (gui.glimmers != null)
+            gui.glimmers.minedAt(pos);
+        gui.ui.rcvr.rcvmsg(getUI().getMenuGridId(), "act", "mine");
+        gui.map.wdgmsg("click", Coord.z, pos.floor(posres), 1, 0, 0);
 
     }
 
@@ -770,7 +799,7 @@ public class NUtils
     }
 
     public static void openDoor(NGameUI gui) throws InterruptedException {
-        Gob arch = Finder.findGob(player().rc, new NAlias("gfx/terobjs/arch/stonestead", "gfx/terobjs/arch/stonemansion", "gfx/terobjs/arch/greathall", "gfx/terobjs/arch/primitivetent", "gfx/terobjs/arch/windmill", "gfx/terobjs/arch/stonetower", "gfx/terobjs/arch/logcabin", "gfx/terobjs/arch/timberhouse", "gfx/terobjs/minehole", "gfx/terobjs/ladder"), null, 100);
+        Gob arch = Finder.findGob(player().rc, new NAlias("gfx/terobjs/arch/stonestead", "gfx/terobjs/arch/stonemansion", "gfx/terobjs/arch/greathall", "gfx/terobjs/arch/primitivetent", "gfx/terobjs/arch/windmill", "gfx/terobjs/arch/stonetower", "gfx/terobjs/arch/logcabin", "gfx/terobjs/arch/timberhouse", "gfx/terobjs/arch/greenhouse", "gfx/terobjs/arch/thatchedhut", "gfx/terobjs/minehole", "gfx/terobjs/ladder"), null, 100);
         if (arch != null) {
             if (NParser.checkName(arch.ngob.name, "gfx/terobjs/arch/greathall")) {
                 Coord2d A = new Coord2d(arch.ngob.hitBox.end.x, arch.ngob.hitBox.begin.y).rot(arch.a).add(arch.rc);
@@ -880,44 +909,12 @@ public class NUtils
      * in before acting — notably before {@link nurgling.tools.Finder#getFreePlace}
      * chooses a drop cell for a liftable, or when navigating specifically to
      * reload the area's gobs. A half-loaded area yields stale occupancy and the
-     * object would be dropped onto an as-yet-invisible one; walking onto a corner
-     * forces the grids to load. The walk is skipped when already inside the area.
+     * object would be dropped onto an as-yet-invisible one; walking to the area's
+     * nearest edge forces the grids to load. The walk is skipped when already inside the area.
      */
     public static boolean navigateToArea(NArea area, boolean ensurePresence) throws InterruptedException
     {
-        if (area == null) return false;
-
-        if (nurgling.navigation.AreaNavigationHelper.isAreaReachableByLocalPF(area)) {
-            if (ensurePresence) {
-                Gob player = player();
-                // isAreaReachableByLocalPF has already verified getRCArea() != null,
-                // so checkHit is reliable here — skip the walk when already inside.
-                if (player != null && !area.checkHit(player.rc)) {
-                    Coord2d corner = nurgling.navigation.AreaNavigationHelper.findNearestReachableCorner(area);
-                    if (corner != null) {
-                        new nurgling.actions.PathFinder(corner).run(getGameUI());
-                    }
-                }
-            }
-            return true;
-        }
-
-        // Area is not reachable by local PF, use chunk navigation
-        // Plan to all 4 corners in parallel and choose the shortest path
-        // IMPORTANT: Capture GUI once and reuse to avoid multi-session issues
-        NGameUI currentGui = NUtils.getGameUI();
-        if (currentGui == null || currentGui.map == null) return false;
-
-        ChunkNavManager chunkNav = ((NMapView) currentGui.map).getChunkNavManager();
-        if (chunkNav != null && chunkNav.isInitialized())
-        {
-            ChunkPath bestPath = nurgling.navigation.AreaNavigationHelper.findShortestPathToAreaCorners(area, chunkNav);
-            if (bestPath != null)
-            {
-                return chunkNav.navigateWithPath(bestPath, area, currentGui).IsSuccess();
-            }
-        }
-        return false;
+        return nurgling.navigation.AreaNavigationHelper.navigate(area, ensurePresence);
     }
 
     /**
@@ -974,40 +971,7 @@ public class NUtils
     public static boolean navigateToArea(Specialisation string) throws InterruptedException
     {
         NArea area = NContext.findSpecGlobal(string.toString());
-        if (area == null) return false;
-
-        // Check if any corner of the area is reachable via local pathfinding.
-        // If yes, walk onto a corner so callers can rely on the player actually
-        // being at the area afterwards. isAreaReachableByLocalPF has already
-        // verified getRCArea() != null, so checkHit is reliable here — skip the
-        // walk when the player is already inside the area.
-        if (nurgling.navigation.AreaNavigationHelper.isAreaReachableByLocalPF(area)) {
-            Gob player = player();
-            if (player != null && !area.checkHit(player.rc)) {
-                Coord2d corner = nurgling.navigation.AreaNavigationHelper.findNearestReachableCorner(area);
-                if (corner != null) {
-                    new nurgling.actions.PathFinder(corner).run(getGameUI());
-                }
-            }
-            return true;
-        }
-
-        // Area is not reachable by local PF, use chunk navigation
-        // Plan to all 4 corners in parallel and choose the shortest path
-        // IMPORTANT: Capture GUI once and reuse to avoid multi-session issues
-        NGameUI currentGui = NUtils.getGameUI();
-        if (currentGui == null || currentGui.map == null) return false;
-
-        ChunkNavManager chunkNav = ((NMapView) currentGui.map).getChunkNavManager();
-        if (chunkNav != null && chunkNav.isInitialized())
-        {
-            ChunkPath bestPath = nurgling.navigation.AreaNavigationHelper.findShortestPathToAreaCorners(area, chunkNav);
-            if (bestPath != null)
-            {
-                return chunkNav.navigateWithPath(bestPath, area, currentGui).IsSuccess();
-            }
-        }
-        return false;
+        return nurgling.navigation.AreaNavigationHelper.navigate(area, true);
     }
 
     public static String getDataFile(String... pathElements){

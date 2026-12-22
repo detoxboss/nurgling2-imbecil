@@ -86,10 +86,11 @@ public class NCharlist extends Charlist {
         int y = 0;
         heading.move(Coord.of(0, y));
         y += heading.sz.y + GAP;
-        if (tabs.visible) {
-            tabs.move(Coord.of(0, y));
-            y += tabs.sz.y + GAP;
-        }
+        /* The tab row's space is kept even while it is hidden: the server sends each character's
+         * world ("srv") after the character itself, so a second world - and with it the tabs - can
+         * turn up after the list is already on screen, and the rows must not jump down then. */
+        tabs.move(Coord.of(0, y));
+        y += tabs.sz.y + GAP;
         sortbtn.move(Coord.of(W - sortbtn.sz.x, y));
         y += sortbtn.sz.y + GAP;
         int fy = sz.y - playbtn.sz.y;
@@ -170,7 +171,6 @@ public class NCharlist extends Charlist {
                 tabs.show();
             else
                 tabs.hide();
-            arrange();
         }
         List<Char> shown = getDisplayChars();
         if (((list.sel == null) || !shown.contains(list.sel)) && !shown.isEmpty())
@@ -192,15 +192,6 @@ public class NCharlist extends Charlist {
     public Char selected() {
         Char s = list.sel;
         return (((s != null) && getDisplayChars().contains(s)) ? s : null);
-    }
-
-    /** World whose art the backdrop shows: the world tab, else the selected character's world. */
-    public String artWorld() {
-        String w = effectiveWorld();
-        if (w != null)
-            return (w);
-        Char s = selected();
-        return ((s != null) ? s.disc : null);
     }
 
     public boolean multiworld() {
@@ -231,6 +222,11 @@ public class NCharlist extends Charlist {
     /** The server's verify/subscription images; shown as badges in the heading. */
     public void badgeSources(List<Img> imgs) {
         badgesrc = imgs;
+    }
+
+    /** Middle of the footer button row (Log out, New character, Play), in this widget's coordinates. */
+    public int footerMid() {
+        return (playbtn.c.y + playbtn.sz.y / 2);
     }
 
     /** The server's "New character" image button; the footer button clicks it. */
@@ -377,8 +373,8 @@ public class NCharlist extends Charlist {
     public static void play() {
         if (NConfig.botmod != null && instance != null) {
             for (Char c : instance.chars) {
-                if (c.name.equals(NConfig.botmod.character)) {
-                    instance.wdgmsg("play", NConfig.botmod.character);
+                if (c.name.equalsIgnoreCase(NConfig.botmod.character)) {
+                    instance.wdgmsg("play", c.name);
                     instance = null;
                     break;
                 }
@@ -495,7 +491,9 @@ public class NCharlist extends Charlist {
          * name and disc are drawn by drawbox() instead and stay hidden. */
         @Override
         protected void buildLayout() {
-            ava = add(new NAvaview(AVSZ, -1, "avacam"), Coord.of(UI.scale(12), (sz.y - AVSZ.y) / 2));
+            NAvaview view = new NAvaview(AVSZ, -1, "avacam");
+            view.plague(chr.name);
+            ava = add(view, Coord.of(UI.scale(12), (sz.y - AVSZ.y) / 2));
             name = add(new ILabel(chr.name, NLoginTheme.cname), Coord.z);
             name.hide();
             disc = add(new ILabel("", NLoginTheme.meta), Coord.z);

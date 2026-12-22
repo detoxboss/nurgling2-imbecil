@@ -4,7 +4,7 @@ import haven.*;
 import nurgling.NConfig;
 import nurgling.NUtils;
 import nurgling.i18n.L10n;
-import nurgling.widgets.ChunkNavVisualizerWindow;
+import nurgling.widgets.chunknav.ChunkNavWindow;
 import nurgling.widgets.NColorWidget;
 import java.awt.Color;
 
@@ -17,6 +17,7 @@ public class Navigation extends Panel {
 
         // Navigation settings
         boolean useGlobalPf;
+        boolean allowCarts;
         boolean waypointRetryOnStuck;
         boolean holdToMove;
         boolean showPathLine;
@@ -32,6 +33,15 @@ public class Navigation extends Panel {
         Color storageTrailColor = new Color(126, 232, 143);
         int storageTrailMax = 3;
         boolean recipeSearchAsItemSearch;
+
+        // Navigation map
+        boolean navMapNew;
+        boolean navMapShadow;
+        boolean navMapPause;
+
+        // Pathfinder search
+        boolean pfFast;
+        boolean pfShadow;
     }
 
     private final NavigationSettings tempSettings = new NavigationSettings();
@@ -43,6 +53,7 @@ public class Navigation extends Panel {
     
     // Navigation checkboxes
     private CheckBox useGlobalPf;
+    private CheckBox allowCarts;
     private CheckBox waypointRetryOnStuck;
     private CheckBox holdToMove;
     private CheckBox showPathLine;
@@ -58,6 +69,11 @@ public class Navigation extends Panel {
     private Label storageTrailMaxLabel;
     private HSlider storageTrailMaxSlider;
     private CheckBox recipeSearchAsItemSearch;
+    private CheckBox navMapNew;
+    private CheckBox navMapShadow;
+    private CheckBox navMapPause;
+    private CheckBox pfFast;
+    private CheckBox pfShadow;
     
     private Scrollport scrollport;
     private Widget content;
@@ -113,6 +129,14 @@ public class Navigation extends Panel {
             }
         }, prev.pos("bl").adds(0, 5));
         
+        prev = allowCarts = content.add(new CheckBox(L10n.get("nav.allow_carts")) {
+            public void set(boolean val) {
+                tempSettings.allowCarts = val;
+                a = val;
+            }
+        }, prev.pos("bl").adds(0, 5));
+        allowCarts.settip(L10n.get("nav.allow_carts_tip"));
+
         prev = waypointRetryOnStuck = content.add(new CheckBox(L10n.get("nav.retry_waypoint")) {
             public void set(boolean val) {
                 tempSettings.waypointRetryOnStuck = val;
@@ -203,10 +227,56 @@ public class Navigation extends Panel {
             }
         }, new Coord(colBase, prev.pos("bl").y + UI.scale(10)));
 
-        // Tools section
-        prev = content.add(new Label("● Tools"), prev.pos("bl").adds(0, 15));
+        // Navigation map: classic or new (side by side; the classic map is never touched by the new one)
+        prev = content.add(new Label("● " + L10n.get("nav.section.navmap")), new Coord(colBase, prev.pos("bl").y + UI.scale(15)));
 
-        prev = content.add(new Button(UI.scale(150), "ChunkNav Visualizer") {
+        prev = navMapNew = content.add(new CheckBox(L10n.get("nav.navmap_new")) {
+            public void set(boolean val) {
+                tempSettings.navMapNew = val;
+                a = val;
+            }
+        }, new Coord(colBase, prev.pos("bl").y + UI.scale(5)));
+        navMapNew.settip(L10n.get("nav.navmap_new_tip"));
+
+        prev = navMapShadow = content.add(new CheckBox(L10n.get("nav.navmap_shadow")) {
+            public void set(boolean val) {
+                tempSettings.navMapShadow = val;
+                a = val;
+            }
+        }, new Coord(colSub, prev.pos("bl").y + UI.scale(5)));
+        navMapShadow.settip(L10n.get("nav.navmap_shadow_tip"));
+
+        prev = navMapPause = content.add(new CheckBox(L10n.get("nav.navmap_pause")) {
+            public void set(boolean val) {
+                tempSettings.navMapPause = val;
+                a = val;
+            }
+        }, new Coord(colSub, prev.pos("bl").y + UI.scale(5)));
+        navMapPause.settip(L10n.get("nav.navmap_pause_tip"));
+
+        // Pathfinder search: classic or fast (same paths), and a comparison of the two in the log
+        prev = content.add(new Label("● " + L10n.get("nav.section.pathfinder")), new Coord(colBase, prev.pos("bl").y + UI.scale(15)));
+
+        prev = pfFast = content.add(new CheckBox(L10n.get("nav.pf_fast")) {
+            public void set(boolean val) {
+                tempSettings.pfFast = val;
+                a = val;
+            }
+        }, new Coord(colBase, prev.pos("bl").y + UI.scale(5)));
+        pfFast.settip(L10n.get("nav.pf_fast_tip"));
+
+        prev = pfShadow = content.add(new CheckBox(L10n.get("nav.pf_shadow")) {
+            public void set(boolean val) {
+                tempSettings.pfShadow = val;
+                a = val;
+            }
+        }, new Coord(colSub, prev.pos("bl").y + UI.scale(5)));
+        pfShadow.settip(L10n.get("nav.pf_shadow_tip"));
+
+        // Tools section
+        prev = content.add(new Label("● Tools"), new Coord(colBase, prev.pos("bl").y + UI.scale(15)));
+
+        prev = content.add(new Button(UI.scale(150), L10n.get("chunknav.open")) {
             @Override
             public void click() {
                 openChunkNavVisualizer();
@@ -228,6 +298,7 @@ public class Navigation extends Panel {
         
         // Load navigation settings
         tempSettings.useGlobalPf = (Boolean) NConfig.get(NConfig.Key.useGlobalPf);
+        tempSettings.allowCarts = Boolean.TRUE.equals(NConfig.get(NConfig.Key.allowCarts));
         tempSettings.waypointRetryOnStuck = (Boolean) NConfig.get(NConfig.Key.waypointRetryOnStuck);
         Object holdToMoveObj = NConfig.get(NConfig.Key.holdToMove);
         tempSettings.holdToMove = (holdToMoveObj instanceof Boolean) && (Boolean) holdToMoveObj;
@@ -244,6 +315,12 @@ public class Navigation extends Panel {
         Object recipeSearchObj = NConfig.get(NConfig.Key.recipeSearchAsItemSearch);
         tempSettings.recipeSearchAsItemSearch = (recipeSearchObj instanceof Boolean) && (Boolean) recipeSearchObj;
 
+        tempSettings.navMapNew = !Boolean.FALSE.equals(NConfig.get(NConfig.Key.navMapNew));
+        tempSettings.navMapShadow = Boolean.TRUE.equals(NConfig.get(NConfig.Key.navMapShadow));
+        tempSettings.navMapPause = Boolean.TRUE.equals(NConfig.get(NConfig.Key.navMapPause));
+        tempSettings.pfFast = Boolean.TRUE.equals(NConfig.get(NConfig.Key.pfFast));
+        tempSettings.pfShadow = Boolean.TRUE.equals(NConfig.get(NConfig.Key.pfShadow));
+
         // Load path line settings
         Object pathLineWidthObj = NConfig.get(NConfig.Key.pathLineWidth);
         tempSettings.pathLineWidth = (pathLineWidthObj instanceof Number) ? ((Number) pathLineWidthObj).intValue() : 4;
@@ -254,6 +331,7 @@ public class Navigation extends Panel {
         autoLogoutOnUnknown.a = tempSettings.autoLogoutOnUnknown;
         alarmDelayFramesEntry.settext(String.valueOf(((Number) NConfig.get(NConfig.Key.alarmDelayFrames)).intValue()));
         useGlobalPf.a = tempSettings.useGlobalPf;
+        allowCarts.a = tempSettings.allowCarts;
         waypointRetryOnStuck.a = tempSettings.waypointRetryOnStuck;
         holdToMove.a = tempSettings.holdToMove;
         showPathLine.a = tempSettings.showPathLine;
@@ -269,18 +347,17 @@ public class Navigation extends Panel {
         pathLineWidthSlider.val = tempSettings.pathLineWidth;
         pathLineWidthLabel.settext(L10n.get("nav.path_line_thickness") + " " + tempSettings.pathLineWidth);
         showSpeedometer.a = tempSettings.showSpeedometer;
+        navMapNew.a = tempSettings.navMapNew;
+        navMapShadow.a = tempSettings.navMapShadow;
+        navMapPause.a = tempSettings.navMapPause;
+        pfFast.a = tempSettings.pfFast;
+        pfShadow.a = tempSettings.pfShadow;
     }
 
     private void openChunkNavVisualizer() {
-        try {
-            UI ui = NUtils.getUI();
-            if (ui != null && ui.gui != null) {
-                ChunkNavVisualizerWindow window = new ChunkNavVisualizerWindow();
-                ui.gui.add(window, new Coord(ui.gui.sz.x / 2 - window.sz.x / 2, ui.gui.sz.y / 2 - window.sz.y / 2));
-            }
-        } catch (Exception e) {
-            // Ignore errors
-        }
+        UI ui = NUtils.getUI();
+        if (ui != null)
+            ChunkNavWindow.open(ui.gui);
     }
 
     @Override
@@ -297,6 +374,7 @@ public class Navigation extends Panel {
         
         // Save navigation settings
         NConfig.set(NConfig.Key.useGlobalPf, tempSettings.useGlobalPf);
+        NConfig.set(NConfig.Key.allowCarts, tempSettings.allowCarts);
         NConfig.set(NConfig.Key.waypointRetryOnStuck, tempSettings.waypointRetryOnStuck);
         NConfig.set(NConfig.Key.holdToMove, tempSettings.holdToMove);
         NConfig.set(NConfig.Key.showPathLine, tempSettings.showPathLine);
@@ -310,6 +388,11 @@ public class Navigation extends Panel {
         NConfig.set(NConfig.Key.storageTrailMax, tempSettings.storageTrailMax);
         NConfig.setColor(NConfig.Key.storageTrailColor, storageTrailColorWidget.color);
         NConfig.set(NConfig.Key.recipeSearchAsItemSearch, tempSettings.recipeSearchAsItemSearch);
+        NConfig.set(NConfig.Key.navMapNew, tempSettings.navMapNew);
+        NConfig.set(NConfig.Key.navMapShadow, tempSettings.navMapShadow);
+        NConfig.set(NConfig.Key.navMapPause, tempSettings.navMapPause);
+        NConfig.set(NConfig.Key.pfFast, tempSettings.pfFast);
+        NConfig.set(NConfig.Key.pfShadow, tempSettings.pfShadow);
 
         // Save path line settings
         tempSettings.pathLineColor = pathLineColorWidget.color;

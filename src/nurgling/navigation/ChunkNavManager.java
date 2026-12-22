@@ -6,6 +6,7 @@ import nurgling.NGameUI;
 import nurgling.NUI;
 import nurgling.NUtils;
 import nurgling.areas.NArea;
+import nurgling.navigation.navmap.NavMap;
 import nurgling.overlays.map.MinimapChunkNavRenderer;
 import nurgling.tools.NFileUtils;
 import org.json.JSONArray;
@@ -58,6 +59,11 @@ public class ChunkNavManager {
     // Last planned path (for visualization)
     private ChunkPath lastPlannedPath;
 
+    // The new navigation map (Navigation settings > "Navigation map: new"): planned on when useNew, otherwise only
+    // recorded in the background (shadow) if that is switched on, or not opened at all. Chosen once per world load.
+    private NavMap navMap;
+    private boolean useNew;
+
     // Current world instance context.
     // All chunks recorded while this value is active belong to the same instance.
     // 1 = surface (default), other values = unique per mine level / building interior / cellar.
@@ -106,19 +112,32 @@ public class ChunkNavManager {
             ChunkNavStore.release(store);
             store = null;
         }
+        if (navMap != null) {
+            navMap.close();
+            navMap = null;
+        }
 
         // Clear renderer cache to avoid stale textures from previous genus
         MinimapChunkNavRenderer.clearCache();
 
         this.currentGenus = genus;
-        this.store = ChunkNavStore.acquire(genus);
-        this.graph = store.graph;
-        this.recorder = new ChunkNavRecorder(graph);
-        this.recorder.setManager(this);
-        this.planner = new ChunkNavPlanner(graph);
-        this.portalTracker = new PortalTraversalTracker(graph, recorder, this);
+        this.useNew = !Boolean.FALSE.equals(NConfig.get(NConfig.Key.navMapNew));
+        boolean shadow = !useNew && Boolean.TRUE.equals(NConfig.get(NConfig.Key.navMapShadow));
+        if (!useNew) {
+            // Classic: unchanged
+            this.store = ChunkNavStore.acquire(genus);
+            this.graph = store.graph;
+            this.recorder = new ChunkNavRecorder(graph);
+            this.recorder.setManager(this);
+            this.portalTracker = new PortalTraversalTracker(graph, recorder, this);
+        }
+        if (useNew || shadow)
+            this.navMap = NavMap.open(genus);
+        this.planner = new ChunkNavPlanner(activeGraph());
         this.currentInstanceId = SURFACE_INSTANCE;
         this.initialized = true;
+        System.out.println("ChunkNav: navigation map " + (useNew ? "new" : "classic") + (shadow ? " (new one recording alongside)" : "")
+                + " for " + genus);
     }
 
     /**
@@ -127,17 +146,19 @@ public class ChunkNavManager {
      */
     public void tick() {
         if (!enabled || !initialized) return;
-
-        portalTracker.tick();
-
-        // Save after portal tracking (throttled - won't save every tick)
-        saveThrottled();
-
-        // Periodically record all visible grids (not just newly loaded ones)
         long now = System.currentTimeMillis();
-        if (now - lastRecordTime >= RECORD_THROTTLE_MS) {
-            lastRecordTime = now;
-            recordVisibleGrids();
+
+        if (!useNew) {
+            portalTracker.tick();
+
+            // Save after portal tracking (throttled - won't save every tick)
+            saveThrottled();
+
+            // Periodically record all visible grids (not just newly loaded ones)
+            if (now - lastRecordTime >= RECORD_THROTTLE_MS) {
+                lastRecordTime = now;
+                recordVisibleGrids();
+            }
         }
 
         // Periodically refresh portal visualization
@@ -145,6 +166,16 @@ public class ChunkNavManager {
             lastPortalRefreshTime = now;
             refreshPortalVisualization();
         }
+    }
+
+    /**
+     * The map view's tick, on the UI thread: {@link #tick()}, then the new map's door tracker and recorder. The new map
+     * is ticked only here, never from a bot thread.
+     */
+    public void uiTick(NGameUI gui) {
+        tick();
+        if (enabled && initialized && navMap != null)
+            navMap.uiTick(gui);
     }
 
     /**
@@ -250,6 +281,15 @@ public class ChunkNavManager {
      * No overlay check, no throttle - immediate recording.
      */
     public void forceRecordVisibleGrids() {
+        if (useNew) {
+            if (navMap != null) {
+                navMap.recordNow(NUtils.getGameUI());
+                navMap.touch();
+            }
+            lastPlanRecordGrid = activeGraph().getPlayerChunkId();
+            lastPlanRecordAt = System.currentTimeMillis();
+            return;
+        }
         try {
             NGameUI gui = NUtils.getGameUI();
             if (gui == null || gui.map == null || gui.map.glob == null || gui.map.glob.map == null) {
@@ -270,37 +310,148 @@ public class ChunkNavManager {
             for (MCache.Grid grid : gridsToRecord) {
                 recorder.recordGrid(grid);
             }
+            lastPlanRecordGrid = graph.getPlayerChunkId();
+            lastPlanRecordAt = System.currentTimeMillis();
         } catch (Exception e) {
             // Ignore - best effort
         }
     }
 
     /**
-     * Plan a path to an area.
-     * Returns the chunk-level path. PathFinder handles actual navigation within grids.
+     * Plan a path to the nearest way into an area (see {@link ChunkNavPlanner#planToArea(NArea)}).
+     * A plan made for the same area from the same tile in the last few seconds is reused, so choosing an area
+     * and then walking to it plans once.
      */
     public ChunkPath planToArea(NArea area) {
-        if (!enabled || !initialized) return null;
+        if (!enabled || !initialized || area == null) return null;
 
-        // Record all visible grids to ensure fresh data before planning
-        forceRecordVisibleGrids();
-
-        ChunkPath path = planner.planToArea(area);
-        if (path == null) {
-            return null;
+        Coord here = playerTile();
+        CachedPlan cached = lastAreaPlan;
+        if (cached != null && here != null && cached.areaId == area.id && cached.tile.equals(here)
+                && System.currentTimeMillis() - cached.at < PLAN_REUSE_MS) {
+            return cached.path;
         }
 
-        // Store for visualization
+        recordVisibleGridsForPlanning();
+        ChunkPath path = planner.planToArea(area);
+        if (path == null) return null;
+        remember(area, here, path);
         this.lastPlannedPath = path;
-
-        // Export path visualization
         exportPathVisualization(path, area);
-
-        // Note: path.isEmpty() is valid when already in the target chunk
-        // The executor handles this case by navigating directly to the area
         return path;
     }
-    
+
+    /**
+     * The cheapest-to-reach of the candidate areas, with one search over all of them. Null if none is reachable.
+     * The winner's path is kept, so a following {@link #planToArea} for it costs nothing.
+     */
+    public NArea nearestArea(List<NArea> candidates) {
+        if (!enabled || !initialized || candidates == null || candidates.isEmpty()) return null;
+        Coord here = playerTile();
+        recordVisibleGridsForPlanning();
+        Map<Long, Integer> hops = chunkHopsFromPlayer();
+        List<NArea> reachable = new ArrayList<>(candidates.size());
+        for (NArea a : candidates) {
+            if (chunkReachable(a, hops)) reachable.add(a);
+        }
+        if (reachable.isEmpty()) return null;
+        ChunkNavPlanner.Nearest n = planner.nearestOf(reachable);
+        if (n == null || n.index < 0) return null;
+        NArea best = reachable.get(n.index);
+        remember(best, here, n.path);
+        return best;
+    }
+
+    /**
+     * Walking cost to each candidate area (same order), Double.MAX_VALUE where unreachable. Visible grids are
+     * recorded once for the whole batch.
+     */
+    public double[] costsToAreas(List<NArea> candidates) {
+        double[] res = new double[candidates == null ? 0 : candidates.size()];
+        Arrays.fill(res, Double.MAX_VALUE);
+        if (!enabled || !initialized || res.length == 0) return res;
+        Coord here = playerTile();
+        recordVisibleGridsForPlanning();
+        Map<Long, Integer> hops = chunkHopsFromPlayer();
+        for (int i = 0; i < res.length; i++) {
+            if (Thread.currentThread().isInterrupted()) break;
+            NArea a = candidates.get(i);
+            if (!chunkReachable(a, hops)) continue;
+            ChunkPath p = planner.planToArea(a);
+            if (p != null) {
+                res[i] = p.totalCost;
+                remember(a, here, p);
+            }
+        }
+        return res;
+    }
+
+    /** Walking cost to one area, Double.MAX_VALUE if unreachable. */
+    public double costToArea(NArea area) {
+        return costsToAreas(Collections.singletonList(area))[0];
+    }
+
+    /** Keeps a fresh plan so that walking to the area right after choosing it does not plan again. */
+    private void remember(NArea area, Coord here, ChunkPath path) {
+        if (here != null)
+            lastAreaPlan = new CachedPlan(area.id, here, path, System.currentTimeMillis());
+    }
+
+    /**
+     * Whether any of the area's grids is reachable at chunk level, from one hop map for all candidates. Lenient
+     * (true) when the player's own chunk is not recorded yet, as {@link #isAreaReachableByChunks} is.
+     */
+    private boolean chunkReachable(NArea area, Map<Long, Integer> hops) {
+        if (area == null || area.space == null || area.space.space == null || area.space.space.isEmpty()) return false;
+        for (Long gid : area.space.space.keySet()) {
+            if (activeGraph().getChunk(gid) == null) continue;
+            if (hops == null || hops.containsKey(gid)) return true;
+        }
+        return false;
+    }
+
+    /** The player's world tile, or null. */
+    private static Coord playerTile() {
+        Gob player = NUtils.player();
+        return player == null ? null : player.rc.floor(MCache.tilesz);
+    }
+
+    private static final long PLAN_REUSE_MS = 5000;
+    private volatile CachedPlan lastAreaPlan;
+
+    private static final class CachedPlan {
+        final int areaId;
+        final Coord tile;
+        final ChunkPath path;
+        final long at;
+
+        CachedPlan(int areaId, Coord tile, ChunkPath path, long at) {
+            this.areaId = areaId;
+            this.tile = tile;
+            this.path = path;
+            this.at = at;
+        }
+    }
+
+    /**
+     * {@link #forceRecordVisibleGrids()} for planning calls: skipped when the player is on the same grid as at the
+     * last such recording, less than {@link #PLAN_RECORD_DEBOUNCE_MS} ago. Several plans in a row (choosing among
+     * areas, then walking) then record once instead of once each.
+     */
+    private void recordVisibleGridsForPlanning() {
+        long now = System.currentTimeMillis();
+        if (navMap != null)
+            navMap.touch();
+        long grid = activeGraph().getPlayerChunkId();
+        if (grid != -1 && grid == lastPlanRecordGrid && now - lastPlanRecordAt < PLAN_RECORD_DEBOUNCE_MS)
+            return;
+        forceRecordVisibleGrids();
+    }
+
+    private static final long PLAN_RECORD_DEBOUNCE_MS = 1500;
+    private volatile long lastPlanRecordGrid = -1;
+    private volatile long lastPlanRecordAt = 0;
+
     /**
      * Plan a path to a specific world coordinate.
      * Used for planning paths to specific corners of an area.
@@ -316,22 +467,6 @@ public class ChunkNavManager {
         return path;
     }
     
-    /**
-     * Plan a path to a specific corner of an area using gridId + local coordinates.
-     * This works correctly across different layers/areas.
-     * @param area The target area
-     * @param cornerIndex 0=top-left, 1=bottom-right, 2=bottom-left, 3=top-right
-     */
-    public ChunkPath planToAreaCorner(nurgling.areas.NArea area, int cornerIndex) {
-        if (!enabled || !initialized) return null;
-
-        // Record all visible grids to ensure fresh data before planning
-        forceRecordVisibleGrids();
-
-        ChunkPath path = planner.planToAreaCorner(area, cornerIndex);
-        return path;
-    }
-
     /**
      * Plan a path to a specific grid + local coordinate.
      * Works correctly across different layers because it uses gridId directly.
@@ -352,7 +487,7 @@ public class ChunkNavManager {
      * Export path visualization data to JSON file for the Python visualizer.
      */
     private void exportPathVisualization(ChunkPath path, NArea area) {
-        if (path == null) return;
+        if (path == null || store == null) return;   // the new map doesn't write chunknav_path.json
 
         try {
             JSONObject pathJson = new JSONObject();
@@ -464,7 +599,7 @@ public class ChunkNavManager {
         // Collect area chunk IDs that are in our graph
         Set<Long> targetChunks = new HashSet<>();
         for (Long gridId : area.space.space.keySet()) {
-            if (graph.getChunk(gridId) != null) {
+            if (activeGraph().getChunk(gridId) != null) {
                 targetChunks.add(gridId);
             }
         }
@@ -480,7 +615,7 @@ public class ChunkNavManager {
      */
     public boolean isGridReachable(long gridId) {
         if (!enabled || !initialized) return false;
-        if (graph.getChunk(gridId) == null) return false;
+        if (activeGraph().getChunk(gridId) == null) return false;
         return chunkHopsToAny(Collections.singleton(gridId)) >= 0;
     }
 
@@ -496,7 +631,7 @@ public class ChunkNavManager {
      */
     public int chunkHopsTo(long gridId) {
         if (!enabled || !initialized) return -1;
-        if (graph.getChunk(gridId) == null) return -1;
+        if (activeGraph().getChunk(gridId) == null) return -1;
         return chunkHopsToAny(Collections.singleton(gridId));
     }
 
@@ -514,8 +649,9 @@ public class ChunkNavManager {
      */
     public Map<Long, Integer> chunkHopsFromPlayer() {
         if (!enabled || !initialized) return null;
+        NavGraph g = activeGraph();
         long start = playerChunkId();
-        if (start == -1 || graph.getChunk(start) == null) return null;
+        if (start == -1 || g.getChunk(start) == null) return null;
 
         Map<Long, Integer> hops = new HashMap<>();
         Queue<Long> queue = new LinkedList<>();
@@ -525,18 +661,18 @@ public class ChunkNavManager {
         while (!queue.isEmpty()) {
             long current = queue.poll();
             int next = hops.get(current) + 1;
-            ChunkNavData chunk = graph.getChunk(current);
+            NavChunk chunk = g.getChunk(current);
             if (chunk == null) continue;
 
-            for (long connected : chunk.connectedChunks) {
+            for (long connected : walkLinks(chunk)) {
                 if (hops.containsKey(connected)) continue;
                 hops.put(connected, next);
                 queue.add(connected);
             }
-            for (ChunkPortal portal : chunk.portals) {
+            for (ChunkPortal portal : chunk.portals()) {
                 long target = portal.connectsToGridId;
-                if (target == -1 || hops.containsKey(target)) continue;
-                if (graph.getChunk(target) != null) {
+                if (!portal.usable() || hops.containsKey(target)) continue;
+                if (g.getChunk(target) != null) {
                     hops.put(target, next);
                     queue.add(target);
                 }
@@ -567,13 +703,14 @@ public class ChunkNavManager {
     private int chunkHopsToAny(Set<Long> targetChunks) {
         if (targetChunks == null || targetChunks.isEmpty()) return -1;
 
+        NavGraph g = activeGraph();
         long playerChunkId = playerChunkId();
         if (playerChunkId == -1) return -1;
         if (targetChunks.contains(playerChunkId)) return 0;
         // Player's chunk isn't recorded yet (just entered, teleported, or within the
         // record throttle window). Don't prune here - fall through to the full pathfinder,
         // which calls forceRecordVisibleGrids() before searching and can still find a path.
-        if (graph.getChunk(playerChunkId) == null) return 0;
+        if (g.getChunk(playerChunkId) == null) return 0;
 
         Set<Long> visited = new HashSet<>();
         Queue<Long> queue = new LinkedList<>();
@@ -586,20 +723,20 @@ public class ChunkNavManager {
             hops++;
             for (int i = 0; i < levelSize; i++) {
                 long current = queue.poll();
-                ChunkNavData chunk = graph.getChunk(current);
+                NavChunk chunk = g.getChunk(current);
                 if (chunk == null) continue;
 
-                for (long connected : chunk.connectedChunks) {
+                for (long connected : walkLinks(chunk)) {
                     if (visited.contains(connected)) continue;
                     if (targetChunks.contains(connected)) return hops;
                     visited.add(connected);
                     queue.add(connected);
                 }
-                for (ChunkPortal portal : chunk.portals) {
+                for (ChunkPortal portal : chunk.portals()) {
                     long target = portal.connectsToGridId;
-                    if (target == -1 || visited.contains(target)) continue;
+                    if (!portal.usable() || visited.contains(target)) continue;
                     if (targetChunks.contains(target)) return hops;
-                    if (graph.getChunk(target) != null) {
+                    if (g.getChunk(target) != null) {
                         visited.add(target);
                         queue.add(target);
                     }
@@ -613,7 +750,7 @@ public class ChunkNavManager {
      * Check if we have navigation data for an area.
      */
     public boolean hasDataForArea(NArea area) {
-        if (!enabled || !initialized || area == null) return false;
+        if (!enabled || !initialized || area == null || useNew) return false;
 
         Set<Long> chunks = graph.getChunksForArea(area.id);
         return !chunks.isEmpty();
@@ -625,8 +762,8 @@ public class ChunkNavManager {
      * Runs on background thread to avoid FPS drops.
      */
     public void saveThrottled() {
-        if (!initialized) {
-            return;
+        if (!initialized || store == null) {
+            return;   // the new map saves itself, once per world
         }
         long now = System.currentTimeMillis();
         if (now - lastSaveTime < SAVE_THROTTLE_MS) {
@@ -669,7 +806,10 @@ public class ChunkNavManager {
      * Clear all navigation data.
      */
     public void clear() {
-        graph.clear();
+        if (useNew)
+            navMap.store.deleteAll();
+        else
+            graph.clear();
     }
 
     /**
@@ -681,6 +821,11 @@ public class ChunkNavManager {
     public boolean deleteChunk(long gridId) {
         if (!initialized) {
             return false;
+        }
+        if (useNew) {
+            navMap.store.deleteChunk(gridId);
+            System.out.println("ChunkNav: Deleted chunk " + gridId + " from the new map");
+            return true;
         }
 
         // Remove from graph and get list of modified chunks
@@ -711,6 +856,11 @@ public class ChunkNavManager {
         if (!initialized) {
             return 0;
         }
+        if (useNew) {
+            int n = navMap.store.deleteAll();
+            System.out.println("ChunkNav: Deleted all " + n + " chunks of the new map (the classic map is untouched)");
+            return n;
+        }
 
         // Get count before clearing
         int count = graph.getAllChunks().size();
@@ -739,15 +889,58 @@ public class ChunkNavManager {
         sb.append("  Enabled: ").append(enabled).append("\n");
         sb.append("  Initialized: ").append(initialized).append("\n");
         sb.append("  World: ").append(currentGenus).append("\n");
-        sb.append("  ").append(graph.getStats()).append("\n");
-        sb.append("  ").append(recorder.getStats());
+        sb.append("  Map: ").append(useNew ? "new" : "classic").append("\n");
+        if (useNew)
+            sb.append("  NavMap[chunks=").append(navMap.graph().getChunkCount()).append(", cells loaded=")
+                    .append(navMap.store.loadedCount()).append("]");
+        else
+            sb.append("  ").append(graph.getStats()).append("\n").append("  ").append(recorder.getStats());
         return sb.toString();
     }
 
     // Getters
 
-    public ChunkNavGraph getGraph() {
-        return graph;
+    /** The graph plans are made on: the classic one, or the new map's. */
+    public NavGraph getGraph() {
+        return activeGraph();
+    }
+
+    private NavGraph activeGraph() {
+        return useNew ? navMap.graph() : graph;
+    }
+
+    /** Whether plans are made on the new navigation map. */
+    public boolean isNewMap() {
+        return useNew;
+    }
+
+    /** The new map, when it is used or recorded alongside; null otherwise. */
+    public NavMap getNavMap() {
+        return navMap;
+    }
+
+    /** A map click (bot or player, any thread), from NMapView.wdgmsg: the new map's door tracker notes a clicked portal. */
+    public void noteMapClick(NGameUI gui, Object[] args) {
+        if (navMap != null && args.length >= 6 && args[2] instanceof Integer && (Integer) args[2] == 3 && args[5] instanceof Integer)
+            navMap.noteClick(gui, Integer.toUnsignedLong((Integer) args[5]));
+    }
+
+    /** A portal traversal failed going from one grid to another (the executor); the new map counts it. */
+    public void portalFailed(long fromGrid, long toGrid) {
+        if (navMap != null)
+            navMap.portalFailed(fromGrid, toGrid);
+    }
+
+    /** The classic graph of a world for reading only, for the new map's one-time import. */
+    public static ChunkNavGraph classicGraphForReading(String genus) {
+        return ChunkNavStore.graphForReading(genus);
+    }
+
+    /** Walking links for reach checks: the classic map's recorded connections, or the new map's crossable neighbours. */
+    private Iterable<Long> walkLinks(NavChunk chunk) {
+        if (chunk instanceof ChunkNavData)
+            return ((ChunkNavData) chunk).connectedChunks;
+        return navMap.graph().walkNeighbours((nurgling.navigation.navmap.NavMapChunk) chunk);
     }
 
     public ChunkNavPlanner getPlanner() {
@@ -790,6 +983,10 @@ public class ChunkNavManager {
         if (store != null) {
             ChunkNavStore.release(store);
             store = null;
+        }
+        if (navMap != null) {
+            navMap.close();
+            navMap = null;
         }
     }
 

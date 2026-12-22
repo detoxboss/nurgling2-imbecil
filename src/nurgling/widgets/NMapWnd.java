@@ -57,12 +57,19 @@ public class NMapWnd extends MapWnd {
     private TopBar bar;
     private MarkerPanel side;
     private StatusStrip status;
-    private Flyout playersFly, shareFly, openFly;
+    private Flyout playersFly, shareFly, levelsFly, openFly;
+    private BarButton levelsBtn;
+    private LevelOverlay levelOverlay;
     private BarButton playersBtn, shareBtn;
     private PeerRoster roster;
     private Widget shareDb;
     private boolean sideShown;
     private Coord hoverc;
+    private BarButton popBtn;
+    /** Where the window sat in the game before it popped out, to go back there. */
+    private Coord dockc, docksz;
+    /** Where a title drag started, so a drag out of the game window leaves the docked place as it was. */
+    private Coord dragc = null;
 
     MapToggleButton treeBtn;
     MapToggleButton fishBtn;
@@ -130,9 +137,31 @@ public class NMapWnd extends MapWnd {
         }
     }
 
+    /**
+     * The mine level of the segment the map shows: the character's own when it is that segment,
+     * otherwise what the recorded grids in it say. Null for no badge.
+     */
+    private nurgling.minelevel.MineLevelTracker.Status shownMineLevel() {
+        MiniMap.Location d = view.dloc;
+        if((d == null) || (ui == null) || !(ui.gui instanceof NGameUI))
+            return(null);
+        nurgling.minelevel.MineLevelTracker t = ((NGameUI) ui.gui).mineLevel;
+        if(t == null)
+            return(null);
+        MiniMap.Location s = view.sessloc;
+        if((s != null) && (s.seg.id == d.seg.id) && (t.status() != null))
+            return(t.status());
+        Integer l = t.store().segmentLevel(view.file, d.seg.id);
+        return((l == null) ? null : new nurgling.minelevel.MineLevelTracker.Status(l, true));
+    }
+
     public NMapWnd(MapFile file, MapView mv, Coord sz, String title) {
         super(file, mv, sz, title);
         searchRes = Resource.local().loadwait("alttex/selectedtex").layer(Resource.imgc);
+        if(view instanceof NMiniMap) {
+            ((NMiniMap) view).levelSource = this::shownMineLevel;
+            ((NMiniMap) view).levelOverlay = levelOverlay = new LevelOverlay((NMiniMap) view);
+        }
 
         bar = add(new TopBar());
         buildBar();
@@ -140,12 +169,16 @@ public class NMapWnd extends MapWnd {
         add(side = new MarkerPanel());
         add(status = new StatusStrip());
         viewf.add(new ZoomButtons(), UI.scale(6, 6));
+        timerView().levelToolHost = true;
 
         roster = new PeerRoster(SIDE_W);
         playersFly = add(new Flyout(playersBtn));
         playersFly.add(roster, PAD, PAD);
         shareFly = add(new Flyout(shareBtn));
         buildShare();
+        levelsFly = add(new Flyout(levelsBtn));
+        if(levelOverlay != null)
+            levelsFly.add(new LevelsPanel(), PAD, PAD);
 
         /* Compact mode is gone: drop a saved "on" and free its hotkey (Alt+A by default), which
          * the hidden stock toolbar would otherwise keep swallowing. */
@@ -255,11 +288,33 @@ public class NMapWnd extends MapWnd {
         mapToolsBtn.state(() -> false); // Opens a window; never shows as pressed
         mapToolsBtn.click(MapToolsWindow::toggle);
 
+        bar.left(new BarButton("chunknav"))
+            .state(() -> nurgling.widgets.chunknav.ChunkNavWindow.isOpen(gui()))
+            .click(() -> nurgling.widgets.chunknav.ChunkNavWindow.toggle(gui()))
+            .settip(L10n.get("mapwnd.chunknav_tip"));
+
         vectorClearBtn = bar.left(new MapToggleButton("vector", L10n.get("mapwnd.vectors_tip"), null));
         vectorClearBtn.state(() -> false); // An action, not a toggle
         vectorClearBtn.click(this::clearVectors);
 
+        bar.left(new BarButton("level"))
+            .state(() -> LevelPlanWindow.isOpen(gui()))
+            .click(() -> LevelPlanWindow.toggle(gui()))
+            .settip(L10n.get("mapwnd.level_tip"));
+
+        levelsBtn = bar.left(new BarButton("levels"));
+        levelsBtn.state(() -> openFly == levelsFly).click(() -> toggleFly(levelsFly));
+        levelsBtn.settip(L10n.get("mapwnd.levels_tip"));
+
         /* Right-hand group, built right to left. */
+        popBtn = bar.right(new BarButton("mappopout"));
+        popBtn.state(() -> detached).click(() -> {
+                nurgling.widgets.popout.MapPopout pop = popout();
+                if(pop != null)
+                    pop.toggle();
+            });
+        popBtn.settip(L10n.get("mapwnd.popout_tip"));
+        popBtn.hide(); // Shown once the window is in a client that can open OS windows
         BarButton listBtn = bar.right(new BarButton("maplist"));
         listBtn.state(() -> sideShown).set(this::showSide).settip(L10n.get("mapwnd.list_tip"));
         bar.rseparator();
@@ -506,6 +561,183 @@ public class NMapWnd extends MapWnd {
     private void placeFly(Flyout f) {
         int x = bar.c.x + f.owner.c.x + f.owner.sz.x - f.sz.x;
         f.c = Coord.of(Math.max(0, x), bar.c.y + bar.sz.y + UI.scale(2));
+    }
+
+    /* ---------------------------------------------------------------- levels */
+
+    /** "Surface" or "Mine N". */
+    private static String levelName(int level) {
+        return((level == 0) ? L10n.get("minelevel.surface") : L10n.get("minelevel.badge", level));
+    }
+
+    /** A small toggle chip: a label that is lit while selected. */
+    private class Chip extends Widget {
+        private final Text text;
+        private final Supplier<Boolean> on;
+        private final Runnable action;
+
+        Chip(String label, Supplier<Boolean> on, Runnable action) {
+            super(Coord.z);
+            this.text = smallf.render(label, new Color(230, 230, 230));
+            this.on = on;
+            this.action = action;
+            resize(text.sz().add(UI.scale(12), UI.scale(6)));
+        }
+
+        public void draw(GOut g) {
+            boolean lit = on.get();
+            g.chcolor(lit ? new Color(120, 96, 36) : new Color(44, 56, 58));
+            g.frect(Coord.z, sz);
+            g.chcolor(lit ? new Color(240, 214, 138) : NStyle.border);
+            g.rect(Coord.z, sz);
+            g.chcolor();
+            g.aimage(text.tex(), sz.div(2), 0.5, 0.5);
+        }
+
+        public boolean mousedown(MouseDownEvent ev) {
+            if(ev.b == 1) {
+                action.run();
+                return(true);
+            }
+            return(super.mousedown(ev));
+        }
+    }
+
+    /**
+     * The "Levels" flyout: which level the map shows (jumping to the same spot on it), which level
+     * is drawn over it, how see-through, and whether its marks show. Built from the levels lined up
+     * with the shown map, and built again when they change.
+     */
+    private class LevelsPanel extends Widget {
+        private String built = null;
+
+        LevelsPanel() {
+            super(Coord.z);
+        }
+
+        public void tick(double dt) {
+            super.tick(dt);
+            if(!levelsFly.visible)
+                return;
+            Map<Long, nurgling.minelevel.LevelLinks.Node> nodes = levelOverlay.around();
+            String key = key(nodes);
+            if(!key.equals(built)) {
+                built = key;
+                build(nodes);
+                levelsFly.fit();
+                if(openFly == levelsFly)
+                    placeFly(levelsFly);
+            }
+        }
+
+        private String key(Map<Long, nurgling.minelevel.LevelLinks.Node> nodes) {
+            StringBuilder b = new StringBuilder();
+            MiniMap.Location d = view.dloc;
+            b.append((d == null) ? 0 : d.seg.id).append('|');
+            for(nurgling.minelevel.LevelLinks.Node n : nodes.values())
+                b.append(n.seg).append(':').append(n.level).append(',');
+            return(b.toString());
+        }
+
+        /** The lined-up levels, each with one segment of it (the first found). */
+        private java.util.TreeMap<Integer, nurgling.minelevel.LevelLinks.Node> levels(Map<Long, nurgling.minelevel.LevelLinks.Node> nodes) {
+            java.util.TreeMap<Integer, nurgling.minelevel.LevelLinks.Node> res = new java.util.TreeMap<>();
+            for(nurgling.minelevel.LevelLinks.Node n : nodes.values()) {
+                if(n.level != null)
+                    res.putIfAbsent(n.level, n);
+            }
+            return(res);
+        }
+
+        private void build(Map<Long, nurgling.minelevel.LevelLinks.Node> nodes) {
+            while(child != null)
+                child.destroy();
+            int y = 0, w = UI.scale(220);
+            java.util.TreeMap<Integer, nurgling.minelevel.LevelLinks.Node> levels = levels(nodes);
+            MiniMap.Location d = view.dloc;
+            nurgling.minelevel.LevelLinks.Node here = (d == null) ? null : nodes.get(d.seg.id);
+            Integer shown = (here == null) ? null : here.level;
+            if(levels.size() < 2) {
+                Label a = add(new Label(L10n.get("mapwnd.levels_none"), smallf), 0, y);
+                y += a.sz.y + UI.scale(2);
+                add(new Label(L10n.get("mapwnd.levels_none_how"), smallf), 0, y);
+                pack();
+                return;
+            }
+
+            Label sl = add(new Label(L10n.get("mapwnd.levels_show"), smallf), 0, y);
+            y += sl.sz.y + UI.scale(3);
+            /* Off goes back to following the character, on the level they are on. */
+            Chip back = new Chip(L10n.get("mapwnd.levels_off"), () -> timerView().following(), NMapWnd.this::recenter);
+            y = chips(y, w, levels, back, lvl -> !timerView().following() && (shown != null) && (shown.intValue() == lvl), (lvl, n) -> {
+                /* The same spot on the other level: its coordinates are this one's minus the shift. */
+                MiniMap.Location at = view.dloc;
+                if(at != null)
+                    view.center(new MiniMap.SpecLocator(n.seg, at.tc.sub(n.delta.mul(MCache.cmaps))));
+            });
+
+            y += UI.scale(6);
+            Label ol = add(new Label(L10n.get("mapwnd.levels_overlay"), smallf), 0, y);
+            y += ol.sz.y + UI.scale(3);
+            java.util.TreeMap<Integer, nurgling.minelevel.LevelLinks.Node> others = new java.util.TreeMap<>(levels);
+            if(shown != null)
+                others.remove(shown);
+            Chip none = new Chip(L10n.get("mapwnd.levels_off"), () -> LevelOverlay.level() < 0, () -> {
+                NConfig.set(NConfig.Key.levelOverlay, -1);
+                NConfig.needUpdate();
+            });
+            y = chips(y, w, others, none, lvl -> LevelOverlay.level() == lvl, (lvl, n) -> {
+                NConfig.set(NConfig.Key.levelOverlay, (LevelOverlay.level() == lvl) ? -1 : lvl);
+                NConfig.needUpdate();
+            });
+
+            y += UI.scale(6);
+            Label op = add(new Label(L10n.get("mapwnd.levels_opacity", LevelOverlay.opacity()), smallf), 0, y);
+            y += op.sz.y + UI.scale(2);
+            HSlider slider = add(new HSlider(w, 10, 90, LevelOverlay.opacity()) {
+                public void changed() {
+                    NConfig.set(NConfig.Key.levelOverlayOpacity, val);
+                    op.settext(L10n.get("mapwnd.levels_opacity", val));
+                }
+
+                public void fchanged() {
+                    NConfig.needUpdate();
+                }
+            }, 0, y);
+            y += slider.sz.y + UI.scale(6);
+            CheckBox marks = add(new CheckBox(L10n.get("mapwnd.levels_marks")), 0, y);
+            marks.a = LevelOverlay.marks();
+            marks.changed(a -> {
+                NConfig.set(NConfig.Key.levelOverlayMarks, a);
+                NConfig.needUpdate();
+            });
+            pack();
+        }
+
+        /** A wrapping row of level chips, after an optional "off" chip; returns the y below it. */
+        private int chips(int y, int w, java.util.TreeMap<Integer, nurgling.minelevel.LevelLinks.Node> levels, Chip off,
+                          java.util.function.IntPredicate lit,
+                          java.util.function.BiConsumer<Integer, nurgling.minelevel.LevelLinks.Node> pick) {
+            int x = 0, gap = UI.scale(4), rowh = 0;
+            List<Chip> row = new ArrayList<>();
+            if(off != null)
+                row.add(off);
+            for(Map.Entry<Integer, nurgling.minelevel.LevelLinks.Node> e : levels.entrySet()) {
+                int lvl = e.getKey();
+                row.add(new Chip(levelName(lvl), () -> lit.test(lvl), () -> pick.accept(lvl, e.getValue())));
+            }
+            for(Chip c : row) {
+                if((x > 0) && (x + c.sz.x > w)) {
+                    x = 0;
+                    y += rowh + gap;
+                    rowh = 0;
+                }
+                add(c, x, y);
+                x += c.sz.x + gap;
+                rowh = Math.max(rowh, c.sz.y);
+            }
+            return(y + rowh);
+        }
     }
 
     private void buildShare() {
@@ -1326,6 +1558,11 @@ public class NMapWnd extends MapWnd {
         dbCheck -= dt;
         if(dbCheck <= 0) {
             dbCheck = 0.5;
+            boolean canpop = (popout() != null);
+            if(popBtn.visible() != canpop) {
+                popBtn.show(canpop);
+                relayout();
+            }
             /* Players only shows while somebody is online, so the row reflows when that changes. */
             boolean anyone = roster.count() > 0;
             if(playersBtn.visible() != anyone) {
@@ -1385,6 +1622,57 @@ public class NMapWnd extends MapWnd {
         return null;
     }
 
+    /* ---------------------------------------------------------------- pop-out */
+
+    /** The client window's pop-out, or null where there is none (headless, web seats). */
+    private nurgling.widgets.popout.MapPopout popout() {
+        if((ui == null) || (ui.loop == null) || !nurgling.widgets.popout.MapPopout.available())
+            return(null);
+        return(ui.loop.popout());
+    }
+
+    /**
+     * Into or out of the pop-out window. Out, the window has no frame of its own (the OS window
+     * gives it one) and is sized to that window; back in, it returns to where it was.
+     */
+    public void popped(boolean out) {
+        if(out == detached)
+            return;
+        if(openFly != null)
+            closeFly();
+        if(out) {
+            dockc = this.c;
+            docksz = csz();
+            chdeco(null);
+            detached = true;
+        } else {
+            detached = false;
+            chdeco(makedeco());
+            if(docksz != null)
+                resize(docksz);
+            if(dockc != null)
+                this.c = dockc;
+            if(parent != null)
+                this.c = this.c.max(Coord.z).min(parent.sz.sub(this.sz).max(Coord.z));
+        }
+    }
+
+    /** Its place in the game window, also while it is popped out. */
+    public Coord dockedc() {
+        return((detached && (dockc != null)) ? dockc : this.c);
+    }
+
+    /** Its content size in the game window, also while it is popped out. */
+    public Coord dockedcsz() {
+        return((detached && (docksz != null)) ? docksz : csz());
+    }
+
+    @Override
+    public void drag(Coord off) {
+        dragc = this.c;
+        super.drag(off);
+    }
+
     /** The map view is always an NMiniMap; MapWnd only declares it as a MiniMap. */
     private NMiniMap timerView() {
         return (NMiniMap) view;
@@ -1394,6 +1682,21 @@ public class NMapWnd extends MapWnd {
     private nurgling.timers.Timer pressedPin = null;
     private Coord pressedAt = null;
     private UI.Grab pinGrab = null;
+
+    /** A leveling-plan drag in progress, and the button that started it. */
+    private UI.Grab levelGrab = null;
+    private int levelButton = 0;
+
+    private NGameUI gui() {
+        return((NGameUI)getparent(GameUI.class));
+    }
+
+    /** The leveling planner while it is open: then the map draws plans instead of panning. */
+    private LevelPlanWindow levelTool() {
+        NGameUI gui = gui();
+        LevelPlanWindow lw = (gui == null) ? null : gui.levelPlanWindow;
+        return(((lw != null) && lw.armed()) ? lw : null);
+    }
 
     /** The flyout the current click has just closed, so the same click cannot reopen it. */
     private Flyout justClosed = null;
@@ -1433,6 +1736,19 @@ public class NMapWnd extends MapWnd {
             if(viewCoord.x >= 0 && viewCoord.x < view.sz.x &&
                viewCoord.y >= 0 && viewCoord.y < view.sz.y) {
 
+                /* While the leveling planner is open, plain left (add) and right (remove) drags draw
+                 * the plan; the press is taken so the map does not pan and the character does not walk. */
+                LevelPlanWindow lw = levelTool();
+                if((lw != null) && (levelGrab == null) && !ui.modshift && !ui.modctrl && !ui.modmeta
+                   && lw.press(timerView(), viewCoord, ev.b)) {
+                    levelGrab = ui.grabmouse(this);
+                    levelButton = ev.b;
+                    /* Window.handle ignores what mousedown returns and passes the press on to the
+                     * map view unless it is stopped here - the view would start panning. */
+                    ev.stop();
+                    return true;
+                }
+
                 // Shift+right-click for tree locations and timers
                 if(ev.b == 3 && ui.modshift) {
                     // First check for tree icons
@@ -1468,13 +1784,43 @@ public class NMapWnd extends MapWnd {
         }
         Coord vc = ev.c.sub(view.parentpos(this));
         hoverc = (view.visible() && vc.isect(Coord.z, view.sz)) ? vc : null;
+        NGameUI gui = gui();
+        if((gui != null) && (gui.levelPlanWindow != null)) {
+            if(levelGrab != null)
+                gui.levelPlanWindow.drag(timerView(), vc);
+            else
+                gui.levelPlanWindow.hover((hoverc == null) ? null : view.xlate(hoverc));
+        }
         super.mousemove(ev);
     }
 
     @Override
     public boolean mouseup(MouseUpEvent ev) {
+        /* Let go of the title past the game window's edge: the map pops out right there. */
+        if(dragging() && !detached && (ui.pointerin == null)) {
+            boolean outside = !ev.c.add(rootpos()).isect(Coord.z, ui.root.sz);
+            Coord from = dragc;
+            boolean ret = super.mouseup(ev);
+            nurgling.widgets.popout.MapPopout pop = popout();
+            java.awt.PointerInfo pi = outside ? java.awt.MouseInfo.getPointerInfo() : null;
+            if((pop != null) && (pi != null)) {
+                if(from != null)
+                    this.c = from;
+                pop.popoutat(pi.getLocation());
+            }
+            return(ret);
+        }
         if(ev.b == 1 && pressedPin != null) {
             dropPin(ev.c);
+            return true;
+        }
+        if((levelGrab != null) && (ev.b == levelButton)) {
+            levelGrab.remove();
+            levelGrab = null;
+            NGameUI gui = gui();
+            if((gui != null) && (gui.levelPlanWindow != null))
+                gui.levelPlanWindow.release(timerView(), ev.c.sub(view.parentpos(this)));
+            ev.stop();
             return true;
         }
         if(view.c != null) {

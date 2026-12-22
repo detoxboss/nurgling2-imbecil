@@ -23,7 +23,7 @@ import nurgling.contextmenu.NGobContextMenu;
 import nurgling.widgets.options.QuickActions;
 import nurgling.overlays.*;
 import nurgling.overlays.map.*;
-import nurgling.navigation.ChunkNavData;
+import nurgling.navigation.NavChunk;
 import nurgling.navigation.ChunkNavManager;
 import nurgling.navigation.ChunkPortal;
 import nurgling.navigation.MilestoneTracker;
@@ -72,6 +72,11 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     }
     public static final KeyBinding kb_cleardmg = KeyBinding.get("cleardmg", KeyMatch.forcode(KeyEvent.VK_D, KeyMatch.C | KeyMatch.S));
     public static final KeyBinding kb_flatworld = KeyBinding.get("flatworld", KeyMatch.forcode(KeyEvent.VK_F, KeyMatch.C | KeyMatch.S));
+    public static final KeyBinding kb_beehiveradius = KeyBinding.get("beehiveradius", KeyMatch.nil);
+    public static final KeyBinding kb_troughradius = KeyBinding.get("troughradius", KeyMatch.nil);
+    public static final KeyBinding kb_moundbedradius = KeyBinding.get("moundbedradius", KeyMatch.nil);
+    public static final KeyBinding kb_minesupportradius = KeyBinding.get("minesupportradius", KeyMatch.nil);
+    public static final KeyBinding kb_storageicons = KeyBinding.get("storageicons", KeyMatch.nil);
     public static final int MINING_OVERLAY = - 1;
     public NGlobalCoord lastGC = null;
 
@@ -100,8 +105,47 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     private static final Color GRID_WALL_DEFAULT_COLOR = new Color(255, 140, 0, 217);
     private static final Color GRID_DIAGONAL_DEFAULT_COLOR = new Color(0, 190, 255, 217);
 
+    /** Base planner wall mode: draws walls when the planner is open and a wall's cornerpost is being placed. */
+    public final nurgling.planning.walls.WallDrawTool wallTool = new nurgling.planning.walls.WallDrawTool(this);
     /** Squad selection, rings and Commander-mode input for this view; acts only while this is the viewpoint. */
     public final nurgling.sessions.squad.SquadView squadView = new nurgling.sessions.squad.SquadView(this);
+    /** The commander camera, ghost markers and keep-visible brush for this view; acts only while this is on screen. */
+    public final nurgling.sessions.commander.CommanderView commanderView = new nurgling.sessions.commander.CommanderView(this);
+
+    /** Drop the current placement as a ghost in the commander's planner layer (made when there is none). */
+    private boolean commanderGhost() {
+        Loader.Future<Plob> pl = this.placing;
+        if (pl == null || !pl.done())
+            return false;
+        Plob plob = pl.get();
+        ResDrawable rd = plob.getattr(ResDrawable.class);
+        if (rd == null || rd.res == null)
+            return false;
+        try {
+            nurgling.planning.PlanningLayerManager plm = NUtils.getUI().core.planningLayer;
+            nurgling.sessions.commander.CommanderActions.ensureGhostLayer(plm);
+            String resName = rd.res.get().name;
+            byte[] sdtBytes = (rd.sdt != null) ? rd.sdt.clone().bytes() : null;
+            plm.addGhost(resName, sdtBytes, plob.rc, plob.a);
+            /* Keep placing more of the same, like the planner: right-click or Esc ends. */
+            return true;
+        } catch (Loading l) {
+            return true;
+        }
+    }
+
+    /** Cancel what is being placed (a right-click does the same). True when something was. */
+    public boolean cancelPlacing() {
+        Loader.Future<Plob> pl = this.placing;
+        if (pl == null)
+            return false;
+        if (pl.done()) {
+            Plob p = pl.get();
+            wdgmsg("place", p.rc.floor(OCache.posres), (int) Math.round(p.a * 32768 / Math.PI), 3, 0);
+        }
+        uimsg("unplace");
+        return true;
+    }
 
     public NMapView(Coord sz, Glob glob, Coord2d cc, long plgob)
     {
@@ -141,6 +185,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     long lastTooltipUpdate = 0;
     final long tooltipThrottleTime = 100; // milliseconds for throttling
     TexI oldttip = null;
+    /** Lays out and draws the cheese rack panels so they don't cover each other; also their hover tooltips. */
+    public final nurgling.overlays.NCheeseRackPanels cheeseRackPanels = new nurgling.overlays.NCheeseRackPanels();
 
     // Cached foundries for inspect tooltip
     private static Text.Foundry inspectLabelFoundry = null;
@@ -342,6 +388,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
 
 
         super.draw(g);
+        cheeseRackPanels.draw(g);
         drawphoto(g);
         synchronized (dummys) {
             for (Gob dummy : dummys.values()) {
@@ -420,6 +467,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
 
         // Route waypoints and Forager's detour trail are now drawn by NWaypointOverlay instead.
 
+        commanderView.draw(g);
         squadView.draw(g);
     }
 
@@ -539,6 +587,9 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     private nurgling.overlays.NPointPingOverlay pingOverlay = null;
     private RenderTree.Slot pingOverlaySlot = null;
 
+    /** Saved fish locations' icons over their tiles (the "Show fish icons in the world" option). */
+    private nurgling.overlays.NFishWorldIcons fishIcons = null;
+
     /* ---- Trail to searched-for storage -----------------------------------
      * The item search knows which containers hold what, and the containers table stores
      * the grid and in-grid offset of each one, so a match can be routed to even when its
@@ -591,6 +642,10 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             pingOverlay = new nurgling.overlays.NPointPingOverlay(this);
             pingOverlaySlot = basic.add(pingOverlay);
         }
+        if(fishIcons == null) {
+            fishIcons = new nurgling.overlays.NFishWorldIcons(this);
+            basic.add(fishIcons);
+        }
         if(storageTrailOverlay == null) {
             storageTrail = new nurgling.navigation.StorageTrailService(this);
             storageTrailOverlay = new nurgling.overlays.NStorageTrailOverlay(this, storageTrail);
@@ -598,6 +653,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
         }
         wpOverlay.update();
         pingOverlay.update();
+        fishIcons.update();
         storageTrail.tick();
         storageTrailOverlay.update();
     }
@@ -835,10 +891,10 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             for (MCache.Grid grid : mcache.grids.values()) {
                 if (grid == null || grid.ul == null) continue;
 
-                ChunkNavData chunk = manager.getGraph().getChunk(grid.id);
+                NavChunk chunk = manager.getGraph().getChunk(grid.id);
                 if (chunk == null) continue;
 
-                for (ChunkPortal portal : chunk.portals) {
+                for (ChunkPortal portal : chunk.portals()) {
                     if (portal.localCoord == null) continue;
 
                     // Convert local tile coord to world coord
@@ -889,6 +945,18 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             }
         }
         return null;
+    }
+
+    /** The ground border of leveling plans; added once this world has a plan, so it costs nothing before. */
+    private void ensureLevelPlanOverlay()
+    {
+        if(nols.containsKey(nurgling.overlays.map.NLevelPlanOverlay.LEVEL_PLAN_OVERLAY))
+            return;
+        NGameUI gui = getparent(NGameUI.class);
+        if((gui == null) || (gui.levelPlans == null) || gui.levelPlans.plans().isEmpty())
+            return;
+        addCustomOverlay(nurgling.overlays.map.NLevelPlanOverlay.LEVEL_PLAN_OVERLAY,
+                         new nurgling.overlays.map.NLevelPlanOverlay(this, gui.levelPlans));
     }
 
     public static boolean isCustom(Integer id)
@@ -1067,6 +1135,9 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             }
             return (oldttip = new TexI((ItemInfo.catimgs(0, imgs.toArray(new BufferedImage[0])))));
         }
+        TexI rack = cheeseRackPanels.tooltipAt(c);
+        if (rack != null)
+            return (oldttip = rack);
         oldttip = null;
         return (super.tooltip(c, prev));
     }
@@ -1332,6 +1403,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     public void tick(double dt)
     {
         squadView.tick();
+        commanderView.tick(dt);
         try(nurgling.diagnostics.MovementTrace.Stage movementStage = nurgling.diagnostics.MovementTrace.stage(ui, "area-overlays")) {
             checkTempMarks();
             synchronized (glob.map.areas)
@@ -1375,7 +1447,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
         // Tick chunk navigation system for recording
         try(nurgling.diagnostics.MovementTrace.Stage movementStage = nurgling.diagnostics.MovementTrace.stage(ui, "navigation-trackers")) {
             if (chunkNavManager != null) {
-                chunkNavManager.tick();
+                chunkNavManager.uiTick(ui != null && ui.gui instanceof NGameUI ? (NGameUI) ui.gui : null);
             }
             milestoneTracker.tick();
         }
@@ -1419,6 +1491,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
                 final NUI boundUI = NUtils.getUI();
                 final NGameUI boundGui = (boundUI != null) ? boundUI.gui : null;
                 if (boundGui == null) return;
+                final NCore.BotmodSettings botSettings = NConfig.botmod;
 
                 Thread t;
                 t = new Thread(() -> {
@@ -1449,6 +1522,21 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
                             System.out.println("[NMapView] No system chat found");
                         }
 
+                        if (scenario == null && botSettings.cartTest) {
+                            nurgling.diagnostics.CartNavTest cartTest = new nurgling.diagnostics.CartNavTest(botSettings.cartTestFrom,
+                                    botSettings.cartTestTo, botSettings.cartTestLaps, botSettings.cartTestRandom, botSettings.cartTestMinutes,
+                                    botSettings.cartTestMaxHops, botSettings.cartTestSeed, botSettings.cartTestMounted);
+                            cartTest.openPiles = botSettings.cartTestOpenPiles;
+                            cartTest.houseTrip = botSettings.cartTestHouseTrip;
+                            cartTest.dumpPortals = botSettings.cartTestDumpPortals;
+                            cartTest.run(boundGui);
+                            if (botSettings.cartTestStayOpen) {
+                                System.out.println("[CartTest] staying logged in (stayOpen)");
+                                return;
+                            }
+                            boundGui.act("lo");
+                            System.exit(0);
+                        }
                         if (scenario == null) {
                             System.err.println("[NMapView] ERROR: Scenario is null! Cannot run bot.");
                             return;
@@ -1479,6 +1567,7 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     protected void oltick()
     {
         super.oltick();
+        ensureLevelPlanOverlay();
         java.util.Map<Long, MCache.Grid> grids = glob.map.gridsById();
         for(NOverlay ol : nols.values()) {
             ol.gridsById = grids;
@@ -1574,6 +1663,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     public void wdgmsg(String msg, Object... args) {
         if("place".equals(msg) && ui != null && ui.core != null)
             ui.core.notePlace(args);
+        if(ui != null && ui.gui instanceof NGameUI && ((NGameUI) ui.gui).pileLedger != null)
+            ((NGameUI) ui.gui).pileLedger.noteMapMsg(msg, args);
         if("click".equals(msg) && ui != null) {
             if(ui.core != null)
                 ui.core.noteMapClick(args);
@@ -1581,6 +1672,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
                 ui.gui.forageRecorder.noteMapClick(args);
             if(ui.gui != null && ui.gui.pileWatch != null)
                 ui.gui.pileWatch.noteMapClick(args);
+            if(chunkNavManager != null && ui.gui instanceof NGameUI)
+                chunkNavManager.noteMapClick((NGameUI) ui.gui, args);
         }
         super.wdgmsg(msg, args);
     }
@@ -1634,6 +1727,12 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             }
         }
 
+        /* Commander mode: a building chosen from the action menu is placed as a planner ghost (left button), for
+         * the squad to build with the Build order; the right button cancels as usual. */
+        if (ev.b == 1 && placing != null && nurgling.sessions.commander.CommanderActions.commanding(ui)
+            && commanderGhost())
+            return true;
+
         // Base planner interactions — only active while the window is open.
         nurgling.widgets.NBasePlannerWidget planner =
                 (NUtils.getGameUI() != null) ? NUtils.getGameUI().basePlanner : null;
@@ -1667,6 +1766,9 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
                 }
                 return super.mousedown(ev);
             }
+            // RMB while drawing a wall ends the chain; the cursor stays for the next one.
+            if (ev.b == 3 && !ui.modshift && !ui.modctrl && !ui.modmeta && wallTool.active() && wallTool.endChain())
+                return true;
             // LMB during placement: capture as ghost instead of committing to server.
             if (ev.b == 1 && !ui.modctrl && !ui.modshift && !ui.modmeta) {
                 Loader.Future<Plob> placing_l = this.placing;
@@ -1680,6 +1782,11 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
                                 return true;
                             }
                             String resName = rd.res.get().name;
+                            // A wall's cornerpost cursor draws whole walls (posts, segments, gates).
+                            if (wallTool.attach(plob, resName)) {
+                                wallTool.click();
+                                return true;
+                            }
                             byte[] sdtBytes = (rd.sdt != null) ? rd.sdt.clone().bytes() : null;
                             NUtils.getUI().core.planningLayer.addGhost(resName, sdtBytes, plob.rc, plob.a);
                             uimsg("unplace");
@@ -1904,6 +2011,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     @Override
     public void mousemove(MouseMoveEvent ev) {
         lastCoord = ev.c;
+        if(commanderView.mousemove(ev.c))
+            return;
         if(squadView.mousemove(ev.c))
             return;
         if(wpGrab != null) {
@@ -1921,6 +2030,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     
     @Override
     public boolean mouseup(MouseUpEvent ev) {
+        if(commanderView.mouseup(ev))
+            return true;
         if(squadView.mouseup(ev))
             return true;
         if((holdGrab != null) && (ev.b == 1))
@@ -1952,6 +2063,8 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
 
     @Override
     public boolean keyup(KeyUpEvent ev) {
+        if(commanderView.keyup(ev.code))
+            return true;
         if(ev.code == 16) {
             shiftPressed = false;
             ttip.clear();
@@ -1969,6 +2082,9 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
         if(ev.code == 16) {
             shiftPressed = true;
         }
+        /* Commander mode: the arrow keys pan the camera. */
+        if(commanderView.keydown(ev.code))
+            return true;
         if(presetPlacer != null && presetPlacer.keydown(ev.code)) {
             return true;
         }
@@ -2100,6 +2216,29 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
             NUtils.getGameUI().msg("Damage overlays cleared");
             return true;
         }
+        if(kb_beehiveradius.key().match(ev))
+            return toggleRadius(NConfig.Key.showBeehiveRadius, "opt.keybind.beehive_radius");
+        if(kb_troughradius.key().match(ev))
+            return toggleRadius(NConfig.Key.showTroughRadius, "opt.keybind.trough_radius");
+        if(kb_moundbedradius.key().match(ev))
+            return toggleRadius(NConfig.Key.showMoundBedRadius, "opt.keybind.moundbed_radius");
+        if(kb_minesupportradius.key().match(ev))
+            return toggleRadius(NConfig.Key.showMineSupportRadius, "opt.keybind.minesupport_radius");
+        if(kb_storageicons.key().match(ev)) {
+            boolean val = !(Boolean) NConfig.get(NConfig.Key.showStorageIcons);
+            NConfig.set(NConfig.Key.showStorageIcons, val);
+            monitoring.StorageIconCache.configChanged();
+            NUtils.getGameUI().msg(nurgling.i18n.L10n.get("opt.keybind.storage_icons") + ": "
+                    + nurgling.i18n.L10n.get(val ? "world.radius_on" : "world.radius_off"));
+            // An open QoL panel holds a staged copy of this flag and would write it back on Save.
+            NGameUI gui = NUtils.getGameUI();
+            if (gui.opts != null && gui.opts.nqolwnd instanceof OptWnd.NSettingsPanel) {
+                OptWnd.NSettingsPanel panel = (OptWnd.NSettingsPanel) gui.opts.nqolwnd;
+                if (panel.settingsWindow != null && panel.settingsWindow.qol != null)
+                    panel.settingsWindow.qol.syncStorageIcons();
+            }
+            return true;
+        }
         if(kb_flatworld.key().match(ev)) {
             nurgling.tools.FlatWorld.toggle();
             NUtils.getGameUI().msg("Flat world: " + (nurgling.tools.FlatWorld.isEnabled() ? "enabled" : "disabled"));
@@ -2125,6 +2264,18 @@ public class NMapView extends MapView implements Widget.CursorQuery.Handler
     }
 
     /** The World settings panel, if the user happens to have it open, otherwise null. */
+    /** Flips one of the object radius overlays; the overlays watch the flag and redraw themselves. */
+    private static boolean toggleRadius(NConfig.Key key, String labelKey) {
+        boolean val = !(Boolean) NConfig.get(key);
+        NConfig.set(key, val);
+        NUtils.getGameUI().msg(nurgling.i18n.L10n.get(labelKey) + ": " + nurgling.i18n.L10n.get(val ? "world.radius_on" : "world.radius_off"));
+        // An open World panel holds a staged copy of these flags and would write it back on Save.
+        nurgling.widgets.nsettings.World world = openWorldPanel();
+        if (world != null)
+            world.syncObjectRadii();
+        return true;
+    }
+
     private static nurgling.widgets.nsettings.World openWorldPanel() {
         NGameUI gui = NUtils.getGameUI();
         if (gui == null || gui.opts == null || !(gui.opts.nqolwnd instanceof OptWnd.NSettingsPanel))

@@ -14,6 +14,7 @@ import nurgling.iteminfo.NFoodInfo;
 import nurgling.iteminfo.NKilnInfo;
 import nurgling.iteminfo.NSmelterInfo;
 import nurgling.discovery.DiscoveryTracker;
+import nurgling.tools.KeptItems;
 import nurgling.widgets.NQuestInfo;
 
 import java.util.ArrayList;
@@ -34,6 +35,10 @@ public class NGItem extends GItem
     String name = null;
     public Float quality = null;
     public boolean autodropRequested = false; // guards against re-sending autodrop for a stacked item already being dropped
+    /** The player marked this item to keep: bots pass over it. Only ever true in the main inventory (see KeptItems). */
+    public volatile boolean kept = false;
+    /** Looked for a saved kept mark since it came into the main inventory. */
+    public boolean keptLookedUp = false;
     public long meterUpdated = 0;
     public int hardArmor = 0;
     public int softArmor = 0;
@@ -43,6 +48,12 @@ public class NGItem extends GItem
     boolean addedToInventoryCache = false; // Track if item was added to container cache for DB sync
     boolean isStackContainer = false; // True if this item is a stack container (holds other items)
     ItemWatcher.ItemInfo cachedItemInfo = null; // Reference to ItemInfo in cache for removal
+    /** Quality last reported to the item records, so each item reports once per quality. */
+    private float recordedQ = -1;
+    /** Bumped whenever the contents are re-read; contents are reported once per reading. */
+    private int contentVersion = 0, recordedContentVersion = 0;
+    /** The record the tooltip's "Best seen" line was last built from (see NBestSeenInfo). */
+    public Object bestTipShown = null;
 
     public NGItem(Indir<Resource> res, Message sdt)
     {
@@ -67,6 +78,8 @@ public class NGItem extends GItem
         DiscoveryTracker discoveries = DiscoveryTracker.of(this);
         if (discoveries != null)
             discoveries.arrived(this);
+        if (ui != null && ui.gui instanceof NGameUI && ((NGameUI) ui.gui).localRes != null)
+            ((NGameUI) ui.gui).localRes.onItemArrived(this);
     }
 
     public String name()
@@ -77,6 +90,8 @@ public class NGItem extends GItem
     public boolean needlongtip()
     {
         if (questTipDirty)
+            return true;
+        if (nurgling.iteminfo.NBestSeenInfo.stale(this))
             return true;
         for (ItemInfo inf : info()) {
             if (inf instanceof NFoodInfo) {
@@ -178,6 +193,9 @@ public class NGItem extends GItem
     public void tick(double dt)
     {
         super.tick(dt);
+        KeptItems keptStore = keptStore();
+        if (keptStore != null)
+            keptStore.update(this);
         if (name == null && spr != null)
         {
             if (!res.get().name.contains("coin"))
@@ -193,6 +211,8 @@ public class NGItem extends GItem
             }
             if(name!=null)
             {
+                // Names the offline icon catalogue lacks still get an icon: this item's own sprite.
+                nurgling.tools.SeenItemIcons.seen(name, res.get().name);
                 DiscoveryTracker discoveries = DiscoveryTracker.of(this);
                 if (discoveries != null)
                     discoveries.named(this);
@@ -217,6 +237,9 @@ public class NGItem extends GItem
                 }
             }
             
+            if ((Boolean) NConfig.get(NConfig.Key.ndbenable))
+                reportRecords();
+
             // Try to add to inventory cache for DB sync
             // This is checked every tick until successfully added (quality might not be ready initially)
             if (!addedToInventoryCache && (Boolean) NConfig.get(NConfig.Key.ndbenable)) {
@@ -326,6 +349,8 @@ public class NGItem extends GItem
         if(name.equals("tt") || name.equals("meter")) {
             meterUpdated = System.currentTimeMillis();
         }
+        if(name.equals("tt") && parent instanceof NInventory)
+            ((NInventory) parent).itemInfoChanged();
     }
     @Override
     protected void updateraw()
@@ -333,6 +358,7 @@ public class NGItem extends GItem
         if (rawinfo != null)
         {
             content.clear();
+            contentVersion++;
             for (Object o : rawinfo.data)
             {
                 if (o instanceof Object[])
@@ -580,6 +606,54 @@ public class NGItem extends GItem
     }
 
     /**
+     * Report this item's quality, and its contents', to the best-quality records. Cheap when nothing is
+     * new: the service drops anything not above the best it knows before the context is worked out.
+     */
+    private void reportRecords() {
+        nurgling.db.service.ItemRecordService records =
+                NCore.databaseManager == null ? null : NCore.databaseManager.getItemRecordService();
+        if (records == null)
+            return;
+        if (quality != null && quality > 0 && quality != recordedQ) {
+            recordedQ = quality;
+            if (records.beats(name, quality))
+                records.seen(name, quality, resName(), seenBy(), seenIn());
+        }
+        if (contentVersion != recordedContentVersion) {
+            recordedContentVersion = contentVersion;
+            for (NContent c : new ArrayList<>(content)) {
+                String cname = nurgling.tools.LiquidContent.displayName(c.name());
+                if (cname != null && records.beats(cname, c.quality()))
+                    records.seen(cname, c.quality(), null, seenBy(), seenIn());
+            }
+        }
+    }
+
+    private String resName() {
+        Resource r = res.get();
+        return r == null ? null : r.name;
+    }
+
+    private String seenBy() {
+        return (ui != null && ui.gui != null) ? ui.gui.chrid : null;
+    }
+
+    /** Where this item is: "inventory", "equipment", "study", the caption of its window, or "other". */
+    String seenIn() {
+        Widget p = (parent instanceof ItemStack) ? findParentInventory() : parent;
+        if (p instanceof nurgling.widgets.NEquipory)
+            return "equipment";
+        if (p instanceof NStudyInventory)
+            return "study";
+        if (p instanceof Inventory && ui != null && ui.gui != null && p == ui.gui.maininv)
+            return "inventory";
+        Window w = (p == null) ? null : p.getparent(Window.class);
+        if (w != null && w.cap != null && !w.cap.isEmpty())
+            return w.cap.length() > 64 ? w.cap.substring(0, 64) : w.cap;
+        return "other";
+    }
+
+    /**
      * Find the parent NInventory for this item (handles items inside stacks)
      */
     private NInventory findParentInventory() {
@@ -601,6 +675,9 @@ public class NGItem extends GItem
 
     @Override
     public void destroy() {
+        KeptItems keptStore = keptStore();
+        if (keptStore != null && kept)
+            keptStore.release(this);
         DiscoveryTracker discoveries = DiscoveryTracker.of(this);
         if (discoveries != null)
             discoveries.departed(this);
@@ -648,6 +725,10 @@ public class NGItem extends GItem
         q = Double.parseDouble(Utils.odformat2(q, 2));
         String data = name + wi.c.toString() + q;
         return NUtils.calculateSHA256(data);
+    }
+
+    private KeptItems keptStore() {
+        return (ui != null && ui.gui instanceof NGameUI) ? ((NGameUI) ui.gui).keptItems : null;
     }
 
     public static boolean validateItem(WItem item)

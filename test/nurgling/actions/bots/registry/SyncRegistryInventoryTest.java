@@ -76,11 +76,20 @@ class SyncRegistryInventoryTest {
             assertTrue(seen.add(d.id), "duplicate bot id: " + d.id);
             n++;
         }
-        // 198 live at the merge base + 6 fork + 3 upstream (2026-10-30 sync) + 1 fork (shoretracer,
-        // 2026-11-05 sync, split from the shared "worldexplorer" id when upstream rewrote it as Ocean
-        // Explorer) + 4 upstream (2026-11-14 sync: riverexplorer, boat fisher, Champignon Farmer,
-        // Champignon Farmer Quality). BotRegistry also holds one commented-out bots.add line
-        // (testzonepatroller), which a text count would include.
-        assertEquals(212, n);
+        // Exact set reconciliation (not a line-count estimate) against the 2026-12-22 sync's shared
+        // ancestor (upstream db810697, 205 live ids - purely upstream lineage, no fork bot has ever
+        // been part of it): this fork's own 212 pre-sync ids (205 shared + 7 fork-only: h4d_market_scan,
+        // village_watch, village_watch_settings, lpassistantbot, table_eat_optimizer, shoretracer,
+        // combatreactortool) union upstream's 235 post-sync ids (205 shared + 30 new: ovenash,
+        // shoottarget, lanternstand_probe, navareatest, bard, band, ear, play_song (8 singles) + one
+        // "lf_<crop>" id per LargeFieldCrop.ALL entry - 21 crops, not 17: the 17 plain crops plus
+        // lettuce/pumpkin/watermelon registered via the whole() helper, plus champignon). Union:
+        // 212 + 30 (zero overlap with the fork-only 7) = 242, independently confirmed against the
+        // actual live BotRegistry.all() id set with zero unaccounted ids and zero missing ids in
+        // either direction. BotRegistry also holds one commented-out bots.add line
+        // (testzonepatroller) and a plugin-only BotRegistry.register(...) path that adds nothing at
+        // this test's static class-init time; neither affects this count. noDuplicateIds (above)
+        // independently confirms zero id collisions among all 242.
+        assertEquals(242, n);
     }
 }

@@ -35,6 +35,8 @@ public class DatabaseManager {
     private nurgling.db.service.QuestShareDbService questShareService;
     private nurgling.db.service.TimerSyncService timerSyncService;
     private nurgling.db.service.ForageSyncService forageSyncService;
+    private nurgling.db.service.ItemRecordService itemRecordService;
+    private nurgling.db.service.StationQualityService stationQualityService;
     private nurgling.db.service.FishLocationSeeder fishLocationSeeder;
     private nurgling.db.service.MapDbService mapDbService;
     private nurgling.db.service.VillagerService villagerService;
@@ -470,6 +472,22 @@ public class DatabaseManager {
                 + "forage finds stay on their JSON file and are not shared");
         }
 
+        /* Checked like the others. Without it the best quality seen is simply not recorded. */
+        boolean recordsOk = tableUsable("item_records");
+        this.itemRecordService = recordsOk ? new nurgling.db.service.ItemRecordService(this) : null;
+        if (!recordsOk) {
+            System.err.println("[DatabaseManager] item_records unavailable; "
+                + "the best quality seen per item is not recorded");
+        }
+
+        /* Checked like the others. Without it inspected station qualities are not stored. */
+        boolean stationsOk = tableUsable("station_qualities");
+        this.stationQualityService = stationsOk ? new nurgling.db.service.StationQualityService(this) : null;
+        if (!stationsOk) {
+            System.err.println("[DatabaseManager] station_qualities unavailable; "
+                + "inspected station qualities are not stored");
+        }
+
         boolean mapOk = tableUsable("map_grids")
             && tableUsable("map_grid_placements")
             && tableUsable("map_markers");
@@ -600,6 +618,10 @@ public class DatabaseManager {
                 feature = "Timer sharing";
             } else if (e.getKey() == nurgling.db.migration.MigrationManager.MIGRATION_FORAGE_FINDS) {
                 feature = "Forage find sharing";
+            } else if (e.getKey() == nurgling.db.migration.MigrationManager.MIGRATION_ITEM_RECORDS) {
+                feature = "Best quality records";
+            } else if (e.getKey() == nurgling.db.migration.MigrationManager.MIGRATION_STATION_QUALITIES) {
+                feature = "Station quality records";
             } else {
                 feature = "Schema update " + e.getKey();
             }
@@ -852,6 +874,15 @@ public class DatabaseManager {
     }
 
     /**
+     * The database is on and was set up, whether or not a pooled connection is free right now.
+     * {@link #isReady()} also says false while every pooled connection is borrowed, so a caller
+     * that skips its write on false loses that write whenever the pool is busy.
+     */
+    public boolean isEnabled() {
+        return initialized && !shutdown && connectionPoolManager != null;
+    }
+
+    /**
      * Check if database is ready
      */
     public boolean isReady() {
@@ -933,6 +964,16 @@ public class DatabaseManager {
     }
 
     /** Null when the forage_finds table is missing or unreadable; finds then stay on their file. */
+    /** Null when station_qualities is missing or unreadable. */
+    public nurgling.db.service.StationQualityService getStationQualityService() {
+        return stationQualityService;
+    }
+
+    /** Null when item_records is missing or unreadable. */
+    public nurgling.db.service.ItemRecordService getItemRecordService() {
+        return itemRecordService;
+    }
+
     public nurgling.db.service.ForageSyncService getForageSyncService() {
         return forageSyncService;
     }
@@ -1000,6 +1041,10 @@ public class DatabaseManager {
      * Shutdown database manager and release all resources
      */
     public synchronized void shutdown() {
+        // Planner writes are queued on their own thread; let them land before the pool closes.
+        if (planningService != null) planningService.flushWrites(10000);
+        if (itemRecordService != null) itemRecordService.flushWrites(5000);
+        if (stationQualityService != null) stationQualityService.shutdown();
         shutdown = true;
         
         // Shutdown services first

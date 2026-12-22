@@ -186,8 +186,21 @@ public class NUI extends UI
             /* UI.keydown, with the squad's Commander-mode keys between the focused widget and the global keys:
              * they must win over fight and belt keys, but never over a text field. */
             if (!dispatch(root, new haven.Widget.KeyDownEvent(ev))) {
-                if (!nurgling.sessions.squad.SquadView.key(this, ev))
-                    dispatch(root, new haven.Widget.GlobKeyEvent(ev));
+                if (!nurgling.sessions.squad.SquadView.key(this, ev)) {
+                    /* Commander mode: the hidden character widgets (belts, menus) don't take hotkeys. */
+                    final java.util.Set<haven.Widget> off = (gui != null && gui.commanderScreen.on())
+                        ? gui.commanderScreen.hidden() : null;
+                    dispatch(root, (off == null) ? new haven.Widget.GlobKeyEvent(ev) : new haven.Widget.GlobKeyEvent(ev) {
+                        @Override
+                        protected boolean propagation(haven.Widget from) {
+                            for (haven.Widget w = from.lchild; w != null; w = w.prev) {
+                                if (!off.contains(w) && dispatch(w))
+                                    return true;
+                            }
+                            return false;
+                        }
+                    });
+                }
             }
         } finally {
             if (previousUI != null)
@@ -298,16 +311,19 @@ public class NUI extends UI
                         if (lastInspectCoord == null || shouldInspect) {
                             // Check which inspect mode to use
                             boolean debugMode = core.debug;
+                            /* c is in root coordinates; the hit test wants map-local ones (the map
+                             * starts off screen when drawn through the frame bridge). */
+                            Coord mc = c.sub(mapView.rootpos());
 
                             if (debugMode) {
                                 // Debug mode takes priority - show full info
-                                mapView.inspect(c);
+                                mapView.inspect(mc);
                             } else {
                                 // Check simpleInspect only if debug is off
                                 boolean simpleInspect = (Boolean) NConfig.get(NConfig.Key.simpleInspect);
                                 if (simpleInspect) {
                                     // Simple inspect mode - show only gob and tile
-                                    mapView.inspectSimple(c);
+                                    mapView.inspectSimple(mc);
                                 }
                             }
 

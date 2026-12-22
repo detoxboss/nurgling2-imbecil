@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
 public class NStorageItemsWidget extends Window {
 
     private static final int PAGE_SIZE = 25;
+    private static final Color ON_CHARACTER = new Color(224, 168, 74);
     private static final int WINDOW_WIDTH = 550;
     private static final int WINDOW_HEIGHT = 500;
 
@@ -94,7 +95,10 @@ public class NStorageItemsWidget extends Window {
     private Button modeButton;
     private Button prevPageButton;
     private Button nextPageButton;
-    private boolean tabsMode = true;
+    /** The window's views, in the order the mode button cycles through them. */
+    private enum Mode { TABS, LIST, BEST }
+    private Mode mode = Mode.TABS;
+    private nurgling.widgets.storage.BestSeenView bestView;
     /** The search was filled in by clicking a slot, so going back to the tabs clears it. */
     private boolean searchFromSlot = false;
     private Runnable pendingMenu;
@@ -112,6 +116,8 @@ public class NStorageItemsWidget extends Window {
         public final double bulkAmount;
         public final int count;
         public final List<StorageItemDao.StorageItemData> items;
+        /** The character carrying the group's items; null for items in storage. Such groups can't be fetched. */
+        public final String holder;
 
         public GroupedItem(String name, double quality, int count, List<StorageItemDao.StorageItemData> items) {
             this.name = name;
@@ -125,11 +131,13 @@ public class NStorageItemsWidget extends Window {
             this.bulkAmount = items.stream().mapToDouble(StorageItemDao.StorageItemData::getBulkAmount).sum();
             this.count = count;
             this.items = items;
+            this.holder = items.isEmpty() ? null : items.get(0).getCharacter();
         }
 
         /** Whether a stored item belongs to this group. */
         public boolean matches(StorageItemDao.StorageItemData data) {
-            if (!data.getName().equals(name) || data.isBulk() != (bulkUnit != null))
+            if (!data.getName().equals(name) || data.isBulk() != (bulkUnit != null)
+                    || !Objects.equals(data.getCharacter(), holder))
                 return false;
             if (!data.hasQuality())
                 return hasUnknownQuality;
@@ -171,6 +179,8 @@ public class NStorageItemsWidget extends Window {
                 applyFiltersAndSort();
                 if (stashView != null)
                     stashView.setSearch(searchText);
+                if (bestView != null)
+                    bestView.setSearch(searchText);
                 return res;
             }
         }, new Coord(UI.scale(60), y));
@@ -216,6 +226,8 @@ public class NStorageItemsWidget extends Window {
                 applyFiltersAndSort();
                 if (stashView != null)
                     stashView.setMinQ(minQualityFilter);
+                if (bestView != null)
+                    bestView.setMinQ(minQualityFilter);
             }
         }, new Coord(qualityX + UI.scale(28), y));
         qualityFilterEntry.settip(L10n.get("storage.quality_filter_tip"));
@@ -231,7 +243,7 @@ public class NStorageItemsWidget extends Window {
         modeButton = add(new Button(UI.scale(80), L10n.get("storage.view_list")) {
             @Override
             public void click() {
-                setTabsMode(!tabsMode);
+                setMode(Mode.values()[(mode.ordinal() + 1) % Mode.values().length]);
             }
         }, new Coord(UI.scale(370), y));
 
@@ -330,7 +342,8 @@ public class NStorageItemsWidget extends Window {
                 new Coord(UI.scale(5), stashY));
         stashView.setSearch(searchText);
         stashView.setMinQ(minQualityFilter);
-        setTabsMode(true);
+        bestView = add(new nurgling.widgets.storage.BestSeenView(stashView.sz), stashView.c);
+        setMode(Mode.TABS);
 
         pack();
     }
@@ -345,8 +358,9 @@ public class NStorageItemsWidget extends Window {
         }
     }
 
-    private void setTabsMode(boolean tabs) {
-        tabsMode = tabs;
+    private void setMode(Mode m) {
+        mode = m;
+        boolean tabs = m == Mode.TABS, list = m == Mode.LIST, best = m == Mode.BEST;
         if (tabs && searchFromSlot) {
             searchFromSlot = false;
             searchField.settext("");
@@ -355,10 +369,15 @@ public class NStorageItemsWidget extends Window {
             stashView.setSearch(searchText);
         }
         stashView.show(tabs);
+        bestView.show(best);
         for (Widget w : new Widget[] {groupingDropbox, nameHeaderLabel, qualityHeaderLabel, countHeaderLabel,
                 itemsList, prevPageButton, nextPageButton, pageLabel, totalLabel})
-            w.show(!tabs);
-        modeButton.change(L10n.get(tabs ? "storage.view_list" : "storage.view_tabs"));
+            w.show(list);
+        // Records belong to no place, so the village filter has nothing to do there
+        onlyVillageBox.show(!best);
+        hiddenLabel.show(!best);
+        // The button names the view it switches to
+        modeButton.change(L10n.get(tabs ? "storage.view_list" : list ? "storage.view_best" : "storage.view_tabs"));
     }
 
     /** A slot was clicked in the tab view: show that item's quality groups in the list. */
@@ -368,7 +387,7 @@ public class NStorageItemsWidget extends Window {
         searchFromSlot = true;
         stashView.setSearch(searchText);
         applyFiltersAndSort();
-        setTabsMode(false);
+        setMode(Mode.LIST);
     }
     
     private void toggleSort(SortColumn column) {
@@ -452,6 +471,9 @@ public class NStorageItemsWidget extends Window {
         VillageStorage storage = VillageStorage.snapshot(getparent(NGameUI.class));
         StorageItemService storageService = new StorageItemService(ui.core.databaseManager);
 
+        loadRecords();
+        if (ui.core.databaseManager.getStationQualityService() != null)
+            ui.core.databaseManager.getStationQualityService().reloadAsync();
         storageService.loadAllStorageItemsAsync()
             .thenAccept(items -> {
                 villageChunks = storage.village();
@@ -463,6 +485,29 @@ public class NStorageItemsWidget extends Window {
                 isLoading = false;
                 return null;
             });
+    }
+
+    /** The best-quality records for the Best seen view, off the UI thread. */
+    private void loadRecords() {
+        if (bestView == null)
+            return;
+        nurgling.db.service.ItemRecordService records = ui.core.databaseManager.getItemRecordService();
+        if (records == null) {
+            bestView.setRecords(null, L10n.get("records.unavailable"));
+            return;
+        }
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return records.loadAll();
+            } catch (SQLException e) {
+                throw new RuntimeException(e);
+            }
+        }).thenAccept(r -> bestView.setRecords(r, null))
+          .exceptionally(e -> {
+              e.printStackTrace();
+              bestView.setRecords(null, L10n.get("records.unavailable"));
+              return null;
+          });
     }
 
     private void processLoadedItems(List<StorageItemDao.StorageItemData> items) {
@@ -480,8 +525,14 @@ public class NStorageItemsWidget extends Window {
         if (hiddenLabel != null)
             hiddenLabel.settext(hiddenCount > 0 ? L10n.get("storage.hidden_items", hiddenCount) : "");
         this.rawItems = visible;
-        if (stashView != null)
+        if (stashView != null) {
             stashView.setItems(visible);
+            Set<Long> village = villageChunks;
+            boolean filter = onlyVillage;
+            stashView.setStationFilter(g -> !filter || VillageStorage.inVillage(g, village));
+        }
+        if (bestView != null)
+            bestView.setStored(visible);
         processItems();
     }
 
@@ -516,7 +567,8 @@ public class NStorageItemsWidget extends Window {
         // Keep barrel/cistern amounts apart from countable items of the same name
         java.util.function.Function<StorageItemDao.StorageItemData, String> baseKey = key;
         Map<String, List<StorageItemDao.StorageItemData>> grouped = rawItems.stream()
-                .collect(Collectors.groupingBy(item -> (item.isBulk() ? "#" + item.getBulkUnit() + "|" : "") + baseKey.apply(item)));
+                .collect(Collectors.groupingBy(item -> (item.isBulk() ? "#" + item.getBulkUnit() + "|" : "")
+                        + (item.isOnCharacter() ? item.getContainer() + "|" : "") + baseKey.apply(item)));
 
         List<GroupedItem> result = new ArrayList<>();
 
@@ -621,7 +673,13 @@ public class NStorageItemsWidget extends Window {
             this.item = item;
             sz = UI.scale(new Coord(WINDOW_WIDTH - 40, 20));
 
-            add(new Label(truncateName(item.name, 38)), new Coord(COL_NAME, 0));
+            if (item.holder == null) {
+                add(new Label(truncateName(item.name, 38)), new Coord(COL_NAME, 0));
+            } else {
+                Label name = add(new Label(truncateName(item.name, 24)), new Coord(COL_NAME, 0));
+                Label tag = add(new Label(L10n.get("storage.on_character", item.holder)), name.pos("ur").adds(6, 0));
+                tag.setcolor(ON_CHARACTER);
+            }
             add(new Label(item.getQualityDisplay()), new Coord(COL_QUALITY, 0));
             add(new Label(item.getCountDisplay()), new Coord(COL_COUNT, 0));
         }
@@ -656,6 +714,15 @@ public class NStorageItemsWidget extends Window {
             sb.append(item.name).append("\n");
             sb.append(L10n.get("storage.quality")).append(": ").append(item.getQualityDisplay()).append("\n");
             sb.append(L10n.get("storage.count")).append(": ").append(item.getCountDisplay());
+            if (item.holder != null) {
+                Set<String> where = new TreeSet<>();
+                for (StorageItemDao.StorageItemData d : item.items)
+                    if (d.getWhere() != null)
+                        where.add(d.getWhere());
+                sb.append("\n").append(L10n.get("storage.on_character", item.holder));
+                if (!where.isEmpty())
+                    sb.append(": ").append(String.join(", ", where));
+            }
             NUtils.getGameUI().msg(sb.toString());
         }
         
@@ -706,6 +773,10 @@ public class NStorageItemsWidget extends Window {
      * @param candidates stored rows to fetch from; only those the group matches are used
      */
     public static void requestTake(GroupedItem item, List<StorageItemDao.StorageItemData> candidates) {
+        if (item.holder != null) {
+            NUtils.getGameUI().msg(L10n.get("storage.char_not_fetchable", item.holder), Color.YELLOW);
+            return;
+        }
         if (item.bulkUnit != null) {
             // A liquid needs a container in hand; the fetch bot only carries items
             NUtils.getGameUI().msg(L10n.get("storage.fetch_bulk_unsupported"), Color.YELLOW);

@@ -2,6 +2,7 @@ package nurgling.widgets.options;
 
 import haven.*;
 import nurgling.NConfig;
+import nurgling.NGameUI;
 import nurgling.NMapView;
 import nurgling.NUtils;
 import nurgling.i18n.L10n;
@@ -12,6 +13,8 @@ import nurgling.widgets.nsettings.Panel;
 
 public class QoL extends Panel {
     private CheckBox showCropStage;
+    private CheckBox showCheeseRackTrays;
+    private CheckBox showStorageIcons;
     private CheckBox simpleCrops;
     private CheckBox nightVision;
     private HSlider nightVisionBrightnessSlider;
@@ -24,6 +27,7 @@ public class QoL extends Panel {
     private CheckBox showCSprite;
     private CheckBox miningOL;
     private CheckBox minesweeperOL;
+    private CheckBox showMineLevel;
     private CheckBox tracking;
     private CheckBox crime;
     private CheckBox swimming;
@@ -44,6 +48,9 @@ public class QoL extends Panel {
     private CheckBox printpfmap;
     private CheckBox showPlayerCoords;
     private CheckBox uniformBiomeColors;
+    private CheckBox reliefMap;
+    private HSlider reliefStrengthSlider;
+    private Label reliefStrengthLabel;
     private CheckBox showTerrainName;
     private CheckBox verboseCal;
     private CheckBox showPersonalClaims;
@@ -51,10 +58,12 @@ public class QoL extends Panel {
     private CheckBox showRealmOverlays;
     private CheckBox disableDrugEffects;
     private CheckBox showFishNodes;
+    private CheckBox showFishWorldIcons;
     private HSlider fishNodeLinkSlider;
     private Label fishNodeLinkLabel;
     private CheckBox disableEasterEggs;
     private CheckBox simpleInspect;
+    private CheckBox localResTracking;
     private CheckBox alwaysObfuscate;
     private CheckBox randomAreaColor;
     private CheckBox treeScaleDisableZoomHide;
@@ -146,6 +155,10 @@ public class QoL extends Panel {
             }
         }, leftPrev.pos("bl").adds(0, 10));
         leftPrev = showCropStage = leftColumn.add(new CheckBox(L10n.get("qol.show_crop_stage")), leftPrev.pos("bl").adds(0, 10));
+        leftPrev = showCheeseRackTrays = leftColumn.add(new CheckBox(L10n.get("qol.show_cheese_rack_trays")), leftPrev.pos("bl").adds(0, 5));
+        showCheeseRackTrays.settip(L10n.get("qol.show_cheese_rack_trays.tip"));
+        leftPrev = showStorageIcons = leftColumn.add(new CheckBox(L10n.get("qol.show_storage_icons")), leftPrev.pos("bl").adds(0, 5));
+        showStorageIcons.settip(L10n.get("qol.show_storage_icons.tip"));
         leftPrev = simpleCrops = leftColumn.add(new CheckBox(L10n.get("qol.simple_crops")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = nightVision = leftColumn.add(new CheckBox(L10n.get("qol.night_vision")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = leftColumn.add(new Label(L10n.get("qol.night_vision_brightness")), leftPrev.pos("bl").adds(10, 3));
@@ -162,8 +175,23 @@ public class QoL extends Panel {
         leftPrev = showCritterCircles = leftColumn.add(new CheckBox(L10n.get("qol.critter_circles")), leftPrev.pos("bl").adds(-10, 5));
         leftPrev = showCSprite = leftColumn.add(new CheckBox(L10n.get("qol.show_decorative")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = uniformBiomeColors = leftColumn.add(new CheckBox(L10n.get("qol.uniform_biome")), leftPrev.pos("bl").adds(0, 5));
-        leftPrev = showTerrainName = leftColumn.add(new CheckBox(L10n.get("qol.show_terrain_name")), leftPrev.pos("bl").adds(0, 5));
+        leftPrev = reliefMap = leftColumn.add(new CheckBox(L10n.get("qol.relief_map")), leftPrev.pos("bl").adds(0, 5));
+        reliefMap.settip(L10n.get("qol.relief_map_tip"));
+        leftPrev = leftColumn.add(new Label(L10n.get("qol.relief_strength")), leftPrev.pos("bl").adds(10, 3));
+        {
+            reliefStrengthLabel = new Label("100%");
+            reliefStrengthSlider = new HSlider(UI.scale(150), 0, 200, 100) {
+                public void changed() {
+                    reliefStrengthLabel.settext(String.format("%d%%", this.val));
+                }
+            };
+            leftColumn.addhlp(leftPrev.pos("bl").adds(0, 2), UI.scale(5), reliefStrengthSlider, reliefStrengthLabel);
+            leftPrev = reliefStrengthSlider;
+        }
+        leftPrev = showTerrainName = leftColumn.add(new CheckBox(L10n.get("qol.show_terrain_name")), leftPrev.pos("bl").adds(-10, 5));
         leftPrev = simpleInspect = leftColumn.add(new CheckBox(L10n.get("qol.simple_inspect")), leftPrev.pos("bl").adds(0, 5));
+        leftPrev = localResTracking = leftColumn.add(new CheckBox(L10n.get("qol.localres_tracking")), leftPrev.pos("bl").adds(0, 5));
+        localResTracking.settip(L10n.get("qol.localres_tracking_tip"));
         leftPrev = shortCupboards = leftColumn.add(new CheckBox(L10n.get("qol.short_cupboards")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = shortPalisades = leftColumn.add(new CheckBox(L10n.get("qol.short_palisades")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = shortWalls = leftColumn.add(new CheckBox(L10n.get("qol.short_walls")), leftPrev.pos("bl").adds(0, 5));
@@ -294,6 +322,7 @@ public class QoL extends Panel {
         leftPrev = leftColumn.add(new Label("● " + L10n.get("qol.section.map_overlays")), leftPrev.pos("bl").adds(0, 15));
         leftPrev = miningOL = leftColumn.add(new CheckBox(L10n.get("qol.mining_overlay")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = minesweeperOL = leftColumn.add(new CheckBox(L10n.get("qol.minesweeper_overlay")), leftPrev.pos("bl").adds(0, 5));
+        leftPrev = showMineLevel = leftColumn.add(new CheckBox(L10n.get("qol.mine_level")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = showPersonalClaims = leftColumn.add(new CheckBox(L10n.get("qol.personal_claims")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = showVillageClaims = leftColumn.add(new CheckBox(L10n.get("qol.village_claims")), leftPrev.pos("bl").adds(0, 5));
         leftPrev = showRealmOverlays = leftColumn.add(new CheckBox(L10n.get("qol.realm_overlays")), leftPrev.pos("bl").adds(0, 5));
@@ -359,6 +388,8 @@ public class QoL extends Panel {
         rightPrev = disableDrugEffects = rightColumn.add(new CheckBox(L10n.get("qol.disable_drugs")), rightPrev.pos("bl").adds(0, 5));
         rightPrev = showFishNodes = rightColumn.add(new CheckBox(L10n.get("qol.show_fish_nodes")), rightPrev.pos("bl").adds(0, 5));
         showFishNodes.settip(L10n.get("qol.show_fish_nodes_tip"));
+        rightPrev = showFishWorldIcons = rightColumn.add(new CheckBox(L10n.get("qol.show_fish_world_icons")), rightPrev.pos("bl").adds(0, 5));
+        showFishWorldIcons.settip(L10n.get("qol.show_fish_world_icons_tip"));
         rightPrev = rightColumn.add(new Label(L10n.get("qol.fish_node_link")), rightPrev.pos("bl").adds(10, 5));
         {
             fishNodeLinkLabel = new Label("14");
@@ -431,6 +462,8 @@ public class QoL extends Panel {
             scrollport.cont.update();
         }
         showCropStage.a = getBool(NConfig.Key.showCropStage);
+        showCheeseRackTrays.a = getBool(NConfig.Key.showCheeseRackTrays);
+        showStorageIcons.a = getBool(NConfig.Key.showStorageIcons);
         simpleCrops.a = getBool(NConfig.Key.simplecrops);
         nightVision.a = getBool(NConfig.Key.nightVision);
         
@@ -455,6 +488,7 @@ public class QoL extends Panel {
 
         miningOL.a = getBool(NConfig.Key.miningol);
         minesweeperOL.a = getBool(NConfig.Key.minesweeperol);
+        showMineLevel.a = getBool(NConfig.Key.showMineLevel);
         tracking.a = getBool(NConfig.Key.tracking);
         crime.a = getBool(NConfig.Key.crime);
         swimming.a = getBool(NConfig.Key.swimming);
@@ -475,14 +509,19 @@ public class QoL extends Panel {
         lockDecals.a = getBool(NConfig.Key.lockDecals);
         thinOutlines.a = getBool(NConfig.Key.thinOutlines);
         uniformBiomeColors.a = getBool(NConfig.Key.uniformBiomeColors);
+        reliefMap.a = getBool(NConfig.Key.reliefMap);
+        reliefStrengthSlider.val = reliefStrengthPercent();
+        reliefStrengthLabel.settext(String.format("%d%%", reliefStrengthSlider.val));
         showTerrainName.a = getBool(NConfig.Key.showTerrainName);
         simpleInspect.a = getBool(NConfig.Key.simpleInspect);
+        localResTracking.a = getBool(NConfig.Key.localResTracking);
         verboseCal.a = getBool(NConfig.Key.verboseCal);
         showPersonalClaims.a = getBool(NConfig.Key.minimapClaimol);
         showVillageClaims.a = getBool(NConfig.Key.minimapVilol);
         showRealmOverlays.a = getBool(NConfig.Key.minimapRealmol);
         disableDrugEffects.a = getBool(NConfig.Key.disableDrugEffects);
         showFishNodes.a = getBool(NConfig.Key.showFishNodes);
+        showFishWorldIcons.a = getBool(NConfig.Key.showFishWorldIcons);
         Object fishNodeLinkPref = NConfig.get(NConfig.Key.fishNodeLink);
         int fishNodeLinkValue = (fishNodeLinkPref instanceof Number) ? ((Number) fishNodeLinkPref).intValue() : 14;
         fishNodeLinkSlider.val = fishNodeLinkValue;
@@ -574,6 +613,7 @@ public class QoL extends Panel {
     public void syncMiningOverlay() {
         miningOL.a = getBool(NConfig.Key.miningol);
         minesweeperOL.a = getBool(NConfig.Key.minesweeperol);
+        showMineLevel.a = getBool(NConfig.Key.showMineLevel);
     }
 
     /** The focus-guard hotkey changed the setting; keep a later Save from reverting it. */
@@ -586,6 +626,9 @@ public class QoL extends Panel {
         if(disableEasterEggs.visible)
             NConfig.set(NConfig.Key.disableEasterEggs, disableEasterEggs.a);
         NConfig.set(NConfig.Key.showCropStage, showCropStage.a);
+        NConfig.set(NConfig.Key.showCheeseRackTrays, showCheeseRackTrays.a);
+        NConfig.set(NConfig.Key.showStorageIcons, showStorageIcons.a);
+        monitoring.StorageIconCache.configChanged();
         NConfig.set(NConfig.Key.simplecrops, simpleCrops.a);
         NConfig.set(NConfig.Key.nightVision, nightVision.a);
         NConfig.set(NConfig.Key.nightVisionBrightness, nightVisionBrightnessSlider.val / 100.0);
@@ -605,6 +648,7 @@ public class QoL extends Panel {
         boolean oldMiningOL = getBool(NConfig.Key.miningol);
         NConfig.set(NConfig.Key.miningol, miningOL.a);
         NConfig.set(NConfig.Key.minesweeperol, minesweeperOL.a);
+        NConfig.set(NConfig.Key.showMineLevel, showMineLevel.a);
         if(oldMiningOL != miningOL.a) {
             // Sync with minimap button
             if(NUtils.getGameUI() != null && NUtils.getGameUI().mmapw != null && NUtils.getGameUI().mmapw.minesup != null) {
@@ -708,9 +752,11 @@ public class QoL extends Panel {
 
         NConfig.set(NConfig.Key.showTerrainName, showTerrainName.a);
         NConfig.set(NConfig.Key.simpleInspect, simpleInspect.a);
+        NConfig.set(NConfig.Key.localResTracking, localResTracking.a);
         NConfig.set(NConfig.Key.verboseCal, verboseCal.a);
         NConfig.set(NConfig.Key.disableDrugEffects, disableDrugEffects.a);
         NConfig.set(NConfig.Key.showFishNodes, showFishNodes.a);
+        NConfig.set(NConfig.Key.showFishWorldIcons, showFishWorldIcons.a);
         NConfig.set(NConfig.Key.fishNodeLink, fishNodeLinkSlider.val);
         NConfig.set(NConfig.Key.alwaysObfuscate, alwaysObfuscate.a);
         NConfig.set(NConfig.Key.randomAreaColor, randomAreaColor.a);
@@ -782,25 +828,15 @@ public class QoL extends Panel {
         NConfig.set(NConfig.Key.minimapVilol, showVillageClaims.a);
         NConfig.set(NConfig.Key.minimapRealmol, showRealmOverlays.a);
 
-        // Save uniform biome colors and update minimap if changed
-        boolean oldUniformColors = getBool(NConfig.Key.uniformBiomeColors);
+        // Map colours and relief: both maps redraw their grids when any of these change
+        boolean mapLookChanged = (getBool(NConfig.Key.uniformBiomeColors) != uniformBiomeColors.a)
+            || (getBool(NConfig.Key.reliefMap) != reliefMap.a)
+            || (reliefStrengthPercent() != reliefStrengthSlider.val);
         NConfig.set(NConfig.Key.uniformBiomeColors, uniformBiomeColors.a);
-        if(oldUniformColors != uniformBiomeColors.a) {
-            // Force minimap update when uniform biome colors setting changes
-            if(NUtils.getGameUI() != null && NUtils.getGameUI().mmapw != null && NUtils.getGameUI().mmapw.miniMap != null) {
-                if(NUtils.getGameUI().mmapw.miniMap instanceof nurgling.widgets.NMiniMap) {
-                    ((nurgling.widgets.NMiniMap)NUtils.getGameUI().mmapw.miniMap).invalidateDisplayCache();
-                }
-                NUtils.getGameUI().mmapw.miniMap.needUpdate = true;
-            }
-            // Also update main map if it exists
-            if(NUtils.getGameUI() != null && NUtils.getGameUI().mapfile != null && NUtils.getGameUI().mapfile.view != null) {
-                if(NUtils.getGameUI().mapfile.view instanceof nurgling.widgets.NMiniMap) {
-                    ((nurgling.widgets.NMiniMap)NUtils.getGameUI().mapfile.view).invalidateDisplayCache();
-                }
-                NUtils.getGameUI().mapfile.view.needUpdate = true;
-            }
-        }
+        NConfig.set(NConfig.Key.reliefMap, reliefMap.a);
+        NConfig.set(NConfig.Key.reliefStrength, reliefStrengthSlider.val);
+        if(mapLookChanged)
+            redrawMaps();
 
         int dist = parseIntOrDefault(temsmarkdistEntry.text(), 0);
         int time = parseIntOrDefault(temsmarktimeEntry.text(), 0);
@@ -838,6 +874,28 @@ public class QoL extends Panel {
         Object val = NConfig.get(key);
         return val instanceof Boolean ? (Boolean) val : false;
     }
+    private static int reliefStrengthPercent() {
+        Object v = NConfig.get(NConfig.Key.reliefStrength);
+        return (v instanceof Number) ? ((Number) v).intValue() : 100;
+    }
+
+    /** Re-renders the grids of the corner minimap and the map window. */
+    private static void redrawMaps() {
+        NGameUI gui = NUtils.getGameUI();
+        if(gui == null)
+            return;
+        if(gui.mmapw != null && gui.mmapw.miniMap != null) {
+            if(gui.mmapw.miniMap instanceof nurgling.widgets.NMiniMap)
+                ((nurgling.widgets.NMiniMap) gui.mmapw.miniMap).invalidateDisplayCache();
+            gui.mmapw.miniMap.needUpdate = true;
+        }
+        if(gui.mapfile != null && gui.mapfile.view != null) {
+            if(gui.mapfile.view instanceof nurgling.widgets.NMiniMap)
+                ((nurgling.widgets.NMiniMap) gui.mapfile.view).invalidateDisplayCache();
+            gui.mapfile.view.needUpdate = true;
+        }
+    }
+
     private int parseIntOrDefault(String s, int def) {
         try { return Integer.parseInt(s.trim()); } catch(Exception e) { return def; }
     }
@@ -980,5 +1038,10 @@ public class QoL extends Panel {
                 }
             }
         }
+    }
+
+    /** Re-reads the storage icon flag after its hotkey changed it, so Save doesn't undo that. */
+    public void syncStorageIcons() {
+        showStorageIcons.a = getBool(NConfig.Key.showStorageIcons);
     }
 }

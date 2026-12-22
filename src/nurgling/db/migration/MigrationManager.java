@@ -21,7 +21,7 @@ public class MigrationManager {
      * and this older client may not understand the new columns/tables; we
      * refuse to sync in that case rather than write incompatible rows.
      */
-    public static final int CLIENT_MAX_SCHEMA_VERSION = 15;
+    public static final int CLIENT_MAX_SCHEMA_VERSION = 17;
 
     /** Version of the migration that creates kin_secrets; optional, see {@link Migration#optional}. */
     public static final int MIGRATION_KIN_SECRETS = 9;
@@ -43,6 +43,12 @@ public class MigrationManager {
 
     /** Version of the migration that creates forage_finds; optional, see {@link Migration#optional}. */
     public static final int MIGRATION_FORAGE_FINDS = 15;
+
+    /** Version of the migration that creates item_records; optional, see {@link Migration#optional}. */
+    public static final int MIGRATION_ITEM_RECORDS = 16;
+
+    /** Version of the migration that creates station_qualities; optional, see {@link Migration#optional}. */
+    public static final int MIGRATION_STATION_QUALITIES = 17;
 
     /*
      * This file, and the schema_version table it maintains, are the UPSTREAM migration namespace.
@@ -699,6 +705,62 @@ public class MigrationManager {
             @Override
             public void run(DatabaseAdapter adapter) throws SQLException {
                 createForageFindsTable(adapter);
+            }
+        });
+
+        /* Optional: item_records backs only the "best quality ever seen" records. Without it items are
+         * simply not recorded; storage, areas and the rest keep syncing. */
+        migrations.add(new Migration(MIGRATION_ITEM_RECORDS, "Create item_records table for the best quality ever seen per item", true) {
+            @Override
+            public void run(DatabaseAdapter adapter) throws SQLException {
+                if (adapter.tableExists("item_records")) {
+                    return;
+                }
+                createTable(adapter, "item_records",
+                    "CREATE TABLE item_records (" +
+                    /* The in-game item name, the key storageitems uses too. */
+                    "name VARCHAR(255) PRIMARY KEY, " +
+                    /* Only ever raised: see ItemRecordDao.saveMany. */
+                    "quality DOUBLE PRECISION NOT NULL, " +
+                    "res VARCHAR(255), " +
+                    /* Character that saw it; null for rows backfilled from storage. */
+                    "seen_by VARCHAR(255), " +
+                    "seen_in VARCHAR(64), " +
+                    /* Epoch ms on the seer's clock; only ever shown as an age. */
+                    "seen_at BIGINT NOT NULL" +
+                    ")");
+                /* What storage holds today is the best seen so far, so the records don't start empty. */
+                int rows = adapter.executeUpdate(
+                    "INSERT INTO item_records (name, quality, seen_in, seen_at) " +
+                    "SELECT name, MAX(quality), 'storage', ? FROM storageitems WHERE quality > 0 GROUP BY name",
+                    System.currentTimeMillis());
+                System.out.println("Created item_records table, " + rows + " record(s) from storage");
+            }
+        });
+
+        /* Optional: station_qualities backs only the inspected quality of crafting stations. Without it
+         * inspecting works as before and nothing is stored. */
+        migrations.add(new Migration(MIGRATION_STATION_QUALITIES, "Create station_qualities table for inspected crafting stations", true) {
+            @Override
+            public void run(DatabaseAdapter adapter) throws SQLException {
+                if (adapter.tableExists("station_qualities")) {
+                    return;
+                }
+                createTable(adapter, "station_qualities",
+                    "CREATE TABLE station_qualities (" +
+                    /* The gob's storage hash: resource + grid + spot, as the storage index keys containers. */
+                    "hash VARCHAR(64) PRIMARY KEY, " +
+                    "res VARCHAR(255) NOT NULL, " +
+                    /* The latest inspect wins: a station rebuilt on the same spot gets its new quality. */
+                    "quality DOUBLE PRECISION NOT NULL, " +
+                    /* Where it stands, like containers: to walk to it and name its area. */
+                    "grid_id BIGINT NOT NULL, " +
+                    "coord VARCHAR(255) NOT NULL, " +
+                    "inspected_by VARCHAR(255), " +
+                    /* Epoch ms on the inspector's clock; only ever shown as an age. */
+                    "inspected_at BIGINT NOT NULL" +
+                    ")");
+                System.out.println("Created station_qualities table");
             }
         });
 

@@ -82,13 +82,14 @@ public class SessionContext {
         }
     }, null, false);
 
-    private static int sessionCounter = 0;
+    /* Atomic: background logins create sessions on several threads at once. */
+    private static final java.util.concurrent.atomic.AtomicInteger sessionCounter = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
      * Create a new session context.
      */
     public SessionContext() {
-        this.sessionId = "session-" + (++sessionCounter);
+        this.sessionId = "session-" + sessionCounter.incrementAndGet();
     }
 
     /**
@@ -249,7 +250,11 @@ public class SessionContext {
         }
 
         headless = true;
-        keepMeshes(false);
+        /* Commander mode keeps a session the camera is next to warm: dropping its meshes now would only rebuild them. */
+        if (camTarget == null)
+            keepMeshes(false);
+        else
+            warmedMeshes = true;
 
         // Clear path line visualization - prevents frozen lines when switching back
         NGameUI gui = getGameUI();
@@ -274,7 +279,52 @@ public class SessionContext {
             session.injectMessage(new DetachMessage());
         }
 
-        // Start headless tick thread for game logic (glob ticks, UI ticks)
+        startHeadlessTick();
+    }
+
+    /**
+     * Commander camera: where the viewpoint wants this (headless) session ready to be shown, or null. The session
+     * keeps its ground built around that point in its own tick (CommanderTick), so a switch to it shows at once.
+     */
+    public volatile nurgling.sessions.commander.Focus camTarget;
+    /** Set by the session itself: its ground around {@link #camTarget} is all built. */
+    public volatile boolean warmReady;
+    /** Set by the render thread (CommanderPrime): its view has been drawn off screen and is ready to show. */
+    public volatile boolean primeReady;
+    /** Written by the session's own tick only (CommanderTick). */
+    public long warmUntil;
+    public boolean warmedMeshes;
+
+    /** The thread running this session's background message loop while it is headless, or null. */
+    volatile Thread bgLoop;
+
+    /**
+     * Wait until the background message loop has let go of the session (it exits on the PromotedMessage that
+     * {@link #promoteToVisual} sends), so two threads never read its messages at once.
+     */
+    public void awaitBackgroundLoop(long ms) throws InterruptedException {
+        Thread t = bgLoop;
+        if (t != null && t != Thread.currentThread())
+            t.join(ms);
+        bgLoop = null;
+    }
+
+    /**
+     * Start a session that was never on screen (a background login) in headless mode. Unlike
+     * {@link #demoteToHeadless} there is no on-screen message loop to detach and nothing drawn to
+     * clear; the caller runs the background message loop itself.
+     */
+    public void startHeadless() {
+        if (headless) {
+            return;
+        }
+        headless = true;
+        keepMeshes(false);
+        startHeadlessTick();
+    }
+
+    /** Start the headless tick thread for game logic (glob ticks, UI ticks). */
+    private void startHeadlessTick() {
         headlessThread = new Thread(() -> {
             try {
                 runHeadlessLoop();
@@ -311,6 +361,14 @@ public class SessionContext {
         headless = false;
         // After the headless thread has stopped, so its last tick can't drop meshes the visible session now needs
         keepMeshes(true);
+        NGameUI vgui = getGameUI();
+        if (vgui != null) {
+            /* What changed in its scene while it was in the background is built in the first frame, not over many. */
+            if (vgui.map != null)
+                vgui.map.settle();
+            /* Commander mode: the character's own widgets are hidden before its first frame, not after. */
+            vgui.commanderScreen.enter();
+        }
 
         // Signal background message loop to exit
         if (session != null) {
@@ -379,6 +437,7 @@ public class SessionContext {
                             }
                         } catch (Exception e) {
                             // Glob tick failed — non-fatal, gob state may be stale this tick
+                            reportTickFailure("glob tick", e);
                         }
 
                         // Tick the UI (processes widget state, bot actions, etc.)
@@ -389,6 +448,7 @@ public class SessionContext {
                             ui.lastevent = now;
                         } catch (Exception e) {
                             // Widget tick failed — non-fatal
+                            reportTickFailure("ui tick", e);
                         }
                     }
                 }
@@ -409,6 +469,19 @@ public class SessionContext {
         }
     }
 
+    /* Headless tick failures are survived, but a widget that throws on every tick stops the rest of
+     * the tree (the map view among them) from ticking. Say so once per kind, with where it came from. */
+    private final java.util.Set<String> reportedTickFailures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private void reportTickFailure(String where, Exception e) {
+        StackTraceElement[] st = e.getStackTrace();
+        String key = where + ":" + e.getClass().getName() + ":" + ((st.length > 0) ? st[0] : "");
+        if (reportedTickFailures.size() < 20 && reportedTickFailures.add(key)) {
+            System.out.println("[SessionContext] " + getDisplayName() + " (" + sessionId + "): headless " + where + " failed (shown once):");
+            e.printStackTrace(System.out);
+        }
+    }
+
     /**
      * Close this session and clean up resources.
      */
@@ -426,11 +499,12 @@ public class SessionContext {
             session.close();
         }
 
-        // Destroy the UI
+        /* Not under synchronized (ui): UI.destroy() first waits for the UI's queued widget commands,
+         * and each of those takes the UI lock on the loader thread. Holding the lock here would make
+         * that wait endless and freeze the window, which also draws under this lock. UI.destroy()
+         * takes the lock itself once the queue is empty. */
         if (ui != null) {
-            synchronized (ui) {
-                ui.destroy();
-            }
+            ui.destroy();
         }
     }
 

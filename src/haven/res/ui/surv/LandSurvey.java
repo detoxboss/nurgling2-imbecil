@@ -51,6 +51,10 @@ public class LandSurvey extends Window {
     private final float rawGranArg;
 
     private ICheckBox btnLock;
+    private Button planBtn;
+    private nurgling.leveling.LevelPlan plan;
+    private String plantext = null;
+    private double plancheck = 0;
 
     /* Fork addition: lets the Survey Settings panel push outline/wireframe changes to every
      * currently open survey window without a client restart. Membership only, no state. */
@@ -110,6 +114,10 @@ public class LandSurvey extends Window {
 		   prev.pos("bl").adds(0, 10));
 	add(new Button(UI.scale(125), "Remove", false).action(()-> wdgmsg("rm")),
 	    prev.pos("ur").adds(10, 0));
+	/* Shown only while the survey lies in a leveling plan; nothing happens until it is clicked. */
+	prev = add(planBtn = new Button(UI.scale(260), "", false).action(this::applyplan), prev.pos("bl").adds(0, 10));
+	planBtn.hide();
+
 	prev = add(btnUndo = new Button(UI.scale(60), "Undo", false).action(this::undo),
 		   prev.pos("bl").adds(0, 10));
 	add(btnRedo = new Button(UI.scale(60), "Redo", false).action(this::redo),
@@ -121,6 +129,7 @@ public class LandSurvey extends Window {
 	    diagLines[i] = add(new Label(""), prev.pos("bl").adds(0, (i == 0) ? 10 : 2));
 	    prev = diagLines[i];
 	}
+
 
 	pack();
     }
@@ -141,7 +150,15 @@ public class LandSurvey extends Window {
 
     protected void attached() {
 	super.attached();
-	this.mv = getparent(GameUI.class).map;
+	GameUI gui = getparent(GameUI.class);
+	this.mv = gui.map;
+	/* The leveling planner turns heights into soil units with the server's survey granularity. */
+	if((gui instanceof nurgling.NGameUI) && (((nurgling.NGameUI)gui).levelPlans != null)) {
+	    nurgling.leveling.LevelPlans plans = ((nurgling.NGameUI)gui).levelPlans;
+	    if(plans.gran() != data.gran)
+		System.out.println("[Leveling] land survey: " + data.gran + " survey units per height unit, area " + area.area() + " m2");
+	    plans.recordGran(data.gran);
+	}
 	this.dsp = new Display(data, mv);
 	s_dsp = mv.drawadd(dsp);
 	select(area);
@@ -631,6 +648,77 @@ public class LandSurvey extends Window {
 	}
     }
 
+    private nurgling.leveling.LevelPlans plans() {
+	nurgling.NGameUI gui = getparent(nurgling.NGameUI.class);
+	return((gui == null) ? null : gui.levelPlans);
+    }
+
+    /** A loaded tile's grid id and offset; throws Loading while its grid is not here yet. */
+    private nurgling.leveling.SurveyPlan.Locator locator() {
+	MCache map = mv.ui.sess.glob.map;
+	return(tc -> {
+		MCache.Grid g = map.getgrid(tc.div(MCache.cmaps));
+		return(new long[] {g.id, tc.x - g.ul.x, tc.y - g.ul.y});
+	    });
+    }
+
+    private int[] plantargets(nurgling.leveling.LevelPlan p) {
+	MCache map = mv.ui.sess.glob.map;
+	return(nurgling.leveling.SurveyPlan.targets(p, data.varea, data.gran, locator(), map::getfz));
+    }
+
+    /** Which plan this survey lies in, and whether its targets are already the plan's; the button follows. */
+    private void checkplan() {
+	nurgling.leveling.LevelPlans ps = plans();
+	nurgling.leveling.LevelPlan p = (ps == null) ? null : nurgling.leveling.SurveyPlan.pick(ps.plans(), area, locator());
+	String text = null;
+	if(p != null) {
+	    boolean applied = java.util.Arrays.equals(plantargets(p), data.dz);
+	    text = String.format("%s: %s (%d)%s", nurgling.i18n.L10n.get("level.survey_btn"), p.name,
+				 Math.round(p.target * data.gran), applied ? "  \u2713" : "");
+	}
+	plan = p;
+	if(!java.util.Objects.equals(text, plantext)) {
+	    plantext = text;
+	    if(text != null)
+		planBtn.change(text);
+	    if(planBtn.visible() != (text != null)) {
+		planBtn.show(text != null);
+		pack();
+	    }
+	}
+    }
+
+    /** Set every corner of the plan's tiles to the plan's height, the rest to the ground, and send it.
+     *  Routed through {@link #commit} -- the same undo-history/send path Ground Level and Ground Plane
+     *  use for their own whole-array edits -- so Undo/Redo covers it and the server is told exactly
+     *  once. Per the terrain constraint engine's own design, a whole-array edit is warned about, never
+     *  auto-corrected (see {@link #initsurf}/{@link #initplane}): updmap()'s per-tick refreshTerrainStatus
+     *  already re-validates the committed shape and marks any resulting violation, same as it does
+     *  after any other edit, without this method needing its own copy of that check.
+     *  SurveyPlan.fits() is upstream's own coarse per-column span guard against the plan geometry
+     *  itself (unrelated to, and not a substitute for, the terrain slope constraint engine above). */
+    private void applyplan() {
+	nurgling.leveling.LevelPlan p = plan;
+	if((p == null) || !inited)
+	    return;
+	int[] t;
+	try {
+	    t = plantargets(p);
+	} catch(Loading l) {
+	    return;
+	}
+	if(!nurgling.leveling.SurveyPlan.fits(t)) {
+	    getparent(GameUI.class).error(nurgling.i18n.L10n.get("level.survey_too_steep"));
+	    return;
+	}
+	float[] before = data.wz.clone();
+	for(int i = 0; i < t.length; i++)
+	    data.wz[i] = data.dz[i] = t[i];
+	commit(before);
+	plantext = null;
+    }
+
     private boolean upd = true;
     private int mapseq = -1;
     public void tick(double dt) {
@@ -646,6 +734,14 @@ public class LandSurvey extends Window {
 		    updmap();
 		    mapseq = mv.ui.sess.glob.map.chseq;
 		    upd = false;
+		} catch(Loading l) {
+		}
+	    }
+	    plancheck -= dt;
+	    if(plancheck <= 0) {
+		plancheck = 0.5;
+		try {
+		    checkplan();
 		} catch(Loading l) {
 		}
 	    }

@@ -86,6 +86,10 @@ public class UI {
     public Environment env;
     public Receiver rcvr;
     public Coord mc = Coord.z, lcc = Coord.z;
+    /* nurgling: the detached widget (the pop-out map) the pointer is in, or null
+     * while it is in the main window. Then mc is that widget's local position plus
+     * its rootpos(), and the main window shows no tooltip, cursor or hover. */
+    public Widget pointerin = null;
     public Session sess;
     public boolean modshift, modctrl, modmeta, modsuper;
     public Object lasttip;
@@ -318,6 +322,13 @@ public class UI {
 		    Thread.currentThread().interrupt();
 		}
 	    }
+	    /* nurgling: commands run on the loader thread, shared by sessions. Widgets built here
+	     * ask for "the" game UI (NUtils.getGameUI), which otherwise means the session on screen -
+	     * wrong for a background session, and null when only a login screen is up. Bind this UI
+	     * for the command, and put back whatever the thread had. */
+	    nurgling.NUI prev = nurgling.sessions.ThreadLocalUI.get();
+	    if(UI.this instanceof nurgling.NUI)
+		nurgling.sessions.ThreadLocalUI.set((nurgling.NUI)UI.this);
 	    try {
 		cmd.action.run();
 	    } catch(Loading l) {
@@ -329,6 +340,11 @@ public class UI {
 		// rendering state) starves all future messages to that widget.
 		finish(cmd);
 		throw(new CommandException(cmd, e));
+	    } finally {
+		if(prev == null)
+		    nurgling.sessions.ThreadLocalUI.clear();
+		else
+		    nurgling.sessions.ThreadLocalUI.set(prev);
 	    }
 	    finish(cmd);
 	}
@@ -948,18 +964,21 @@ public class UI {
 
     public void mousedown(MouseEvent ev, Coord c, int button) {
 	setmods(ev);
+	pointerin = null;
 	lcc = mc = c;
 	dispatch(root, new Widget.MouseDownEvent(c, button));
     }
 	
     public void mouseup(MouseEvent ev, Coord c, int button) {
 	setmods(ev);
+	pointerin = null;
 	mc = c;
 	dispatch(root, new Widget.MouseUpEvent(c, button));
     }
 	
     public void mousemove(MouseEvent ev, Coord c) {
 	setmods(ev);
+	pointerin = null;
 	mc = c;
 	dispatch(root, new Widget.MouseMoveEvent(c));
     }
@@ -970,6 +989,7 @@ public class UI {
 	
     public void mousewheel(MouseEvent ev, Coord c, int ia, double sa) {
 	setmods(ev);
+	pointerin = null;
 	mc = c;
 	dispatch(root, new Widget.MouseWheelEvent(c, ia, sa));
     }

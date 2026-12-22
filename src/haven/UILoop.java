@@ -98,6 +98,13 @@ public abstract class UILoop implements Console.Directory {
     public UILifecycleListener getUILifecycleListener() { return lifecycleListener; }
 
     private Audio.Root audio = null;
+
+    /* nurgling: the window's audio root, shared with UIs built off this loop (background logins).
+     * Null until the first UI is made. */
+    public Audio.Root audioroot() {
+	return(audio);
+    }
+
     public UI newui(UI.Runner fun) {
 	if(audio == null)
 	    audio = new Audio.Root(audiosink());
@@ -153,7 +160,8 @@ public abstract class UILoop implements Console.Directory {
     private void drawtooltip(UI ui, GOut g) {
 	Object tooltip;
 	synchronized(ui) {
-	    tooltip = ui.tooltip(ui.mc);
+	    /* nurgling: not while the pointer is in the pop-out map, which draws its own. */
+	    tooltip = (ui.pointerin != null) ? null : ui.tooltip(ui.mc);
 	}
 	Indir<Tex> tt = null;
 	if(Utils.eq(tooltip, prevtooltip)) {
@@ -223,6 +231,9 @@ public abstract class UILoop implements Console.Directory {
     private Object lastcursor = null;
     private Coord curshotspot = Coord.z;
     protected void drawcursor(UI ui, GOut g) {
+	/* nurgling: the pop-out map sets its own window's cursor. */
+	if(ui.pointerin != null)
+	    return;
 	Object curs;
 	synchronized(ui) {
 	    curs = ui.getcurs(ui.mc);
@@ -353,6 +364,14 @@ public abstract class UILoop implements Console.Directory {
 	synchronized(ui) {
 	    ui.draw(g);
 	}
+	/* nurgling: Commander draws a warm background session's scene off screen, so it is ready to be shown. */
+	nurgling.sessions.commander.CommanderPrime.frame(ui, g);
+	/* nurgling: and the characters' own portraits in the Commander roster. */
+	nurgling.sessions.commander.CommanderPortraits.frame(ui, g);
+	/* nurgling: the pop-out map draws into its own texture, for its own window. */
+	nurgling.widgets.popout.MapPopout pop = popout();
+	if(pop != null)
+	    pop.frame(ui, buf);
 	/* nurgling: always-on FPS counter (was in GLPanel.display, bottom-left). */
 	if(layer == null)
 	    FastText.aprintf(g, new Coord(10, g.sz().y - UI.scale(10)), 0, 1, "FPS: %d", (this.wnd instanceof haven.iosys.tk.BridgeToolkit.BridgeWindow) ?
@@ -441,6 +460,11 @@ public abstract class UILoop implements Console.Directory {
 
     protected abstract void dispatch(UI ui);
 
+    /* nurgling: the pop-out map window, on loops that can show one. */
+    public nurgling.widgets.popout.MapPopout popout() {
+	return(null);
+    }
+
     protected AudioSystem.SinkLine audiosink() {
 	return(DummyAudio.DummySink.instance);
 	// return(AudioSystem.instance().sinkline(Audio.defspec()));
@@ -505,6 +529,7 @@ public abstract class UILoop implements Console.Directory {
 		f.ui.frameHistory.record(now);
 	}
 	if(f.movementTrace != null) f.movementTrace.finish(f, now);
+	nurgling.sessions.commander.CommanderProbe.frame(f.ui, now);
     }
 
     public static class Frame {
@@ -565,7 +590,8 @@ public abstract class UILoop implements Console.Directory {
 		}
 
 		try(nurgling.diagnostics.MovementTrace.Stage movementStage = nurgling.diagnostics.MovementTrace.stage(ui, "ui-hover")) {
-			ui.mousehover(ui.mc);
+			if(ui.pointerin == null)
+			    ui.mousehover(ui.mc);
 		}
 
 		Coord sz = loop.wnd.size();

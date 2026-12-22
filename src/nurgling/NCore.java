@@ -252,6 +252,11 @@ public class NCore extends Widget
         public String character;
         public Integer scenarioId;
         public String stackTraceFile; // Path to stack trace file for autorunner debugging
+        // Without a scenario: tow the nearest cart between areas, then log out. See CartNavTest.
+        public boolean cartTest, cartTestRandom, cartTestStayOpen, cartTestMounted, cartTestHouseTrip, cartTestDumpPortals;
+        public String cartTestFrom, cartTestTo;
+        public int cartTestLaps, cartTestMinutes, cartTestMaxHops, cartTestOpenPiles;
+        public long cartTestSeed;
 
         public BotmodSettings(String user, String password, String character, Integer scenarioId) {
             this.user = user;
@@ -339,6 +344,25 @@ public class NCore extends Widget
 
     public NConfig config;
 
+    private final Object cheeseRacksLock = new Object();
+    private nurgling.cheese.CheeseRackMemory cheeseRacks = null;
+
+    /** This session's memory of cheese rack shelves; reopened when the profile's file path changes. */
+    public nurgling.cheese.CheeseRackMemory cheeseRacks()
+    {
+        String path = NConfig.getGlobalInstance().getProfileAwarePath(nurgling.cheese.CheeseRackMemory.FILE_NAME);
+        synchronized (cheeseRacksLock)
+        {
+            if (cheeseRacks == null || !cheeseRacks.path().equals(path))
+            {
+                if (cheeseRacks != null)
+                    cheeseRacks.saveIfDue(System.currentTimeMillis(), true);
+                cheeseRacks = new nurgling.cheese.CheeseRackMemory(path);
+            }
+            return cheeseRacks;
+        }
+    }
+
     public NCore()
     {
         config = MainFrame.config;
@@ -368,6 +392,8 @@ public class NCore extends Widget
         }
         /* Squad orders run on this session's own thread: the render loop when visible, the headless loop otherwise. */
         nurgling.sessions.squad.SquadExecutor.tick((NUI) ui);
+        /* The commander camera's warm-up of this session, when it is in the background. */
+        nurgling.sessions.commander.CommanderTick.tick((NUI) ui);
     }
 
     private void tickMeasured(double dt) {
@@ -1090,6 +1116,7 @@ public class NCore extends Widget
                 ItemWatcher.invalidateContainerCache(oldHash);
                 ItemWatcher.invalidateContainerCache(newHash);
                 NGlobalSearchItems.clearQueryCache();
+                monitoring.StorageIconCache.move(oldHash, newHash);
             } catch (SQLException e) {
                 e.printStackTrace();
             }
@@ -1106,6 +1133,21 @@ public class NCore extends Widget
             return false;
         }
         databaseManager.submitTask(ItemWatcher.replacing(rows, databaseManager, containerHash, gridId, coord));
+        return true;
+    }
+
+    /**
+     * Replace every row of what a character carries with rows; empty clears it. Gated on isEnabled, not
+     * isReady: isReady is false while every pooled connection is busy, and a skipped write here would
+     * only be retried at the next change.
+     * @return whether the write was queued
+     */
+    public static boolean writeCharacterItems(String character, List<ItemWatcher.Row> rows) {
+        if (databaseManager == null || !databaseManager.isEnabled() || !(Boolean) NConfig.get(NConfig.Key.ndbenable)) {
+            return false;
+        }
+        databaseManager.submitTask(ItemWatcher.replacing(rows, databaseManager,
+                nurgling.db.dao.StorageItemDao.CHAR_TAG + character, 0, null));
         return true;
     }
 

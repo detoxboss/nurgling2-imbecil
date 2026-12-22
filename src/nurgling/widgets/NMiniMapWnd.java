@@ -20,6 +20,7 @@ public class NMiniMapWnd extends Widget{
     public static final KeyBinding kb_fog = KeyBinding.get("mwnd_fog", KeyMatch.nil);
     public static final KeyBinding kb_resourcetimers = KeyBinding.get("mwnd_resourcetimers", KeyMatch.nil);
     public static final KeyBinding kb_routewalker = KeyBinding.get("mwnd_routewalker", KeyMatch.nil);
+    public static final KeyBinding kb_minelevel = KeyBinding.get("mwnd_minelevel", KeyMatch.nil);
     public static class NMenuCheckBox extends ICheckBox {
         public NMenuCheckBox(String base, KeyBinding gkey, String tooltip) {
             super(base, "/u", "/d", "/h", "/dh");
@@ -258,6 +259,15 @@ public class NMiniMapWnd extends Widget{
         minesup.a = (Boolean) NConfig.get(NConfig.Key.miningol);
         buttons.add(minesup);
 
+        ACheckBox mineLevel = new NMenuCheckBox("nurgling/hud/buttons/toggle_panel/minelevel", kb_minelevel, L10n.get("minimap.mine_level"));
+        /* Read from the setting rather than kept in the button: QoL has the same checkbox. */
+        mineLevel.state(() -> (Boolean) NConfig.get(NConfig.Key.showMineLevel));
+        mineLevel.set(a -> {
+            NConfig.set(NConfig.Key.showMineLevel, a);
+            NConfig.needUpdate();
+        });
+        buttons.add(mineLevel);
+
         geoloc = new IButton(Resource.loadsimg("nurgling/hud/buttons/toggle_panel/geoloc/d"), Resource.loadsimg("nurgling/hud/buttons/toggle_panel/geoloc/u"), Resource.loadsimg("nurgling/hud/buttons/toggle_panel/geoloc/h"), new Runnable() {
             @Override
             public void run() {
@@ -296,7 +306,17 @@ public class NMiniMapWnd extends Widget{
         buttons.add(timer);
 
         // ChunkNav exploration overlay toggle
-        ACheckBox chunkNav = new NMenuCheckBox("nurgling/hud/buttons/toggle_panel/gridnav", kb_grid, L10n.get("minimap.chunknav"));
+        /* Right-click opens the ChunkNav map window. */
+        ACheckBox chunkNav = new NMenuCheckBox("nurgling/hud/buttons/toggle_panel/gridnav", kb_grid, L10n.get("minimap.chunknav")) {
+            @Override
+            public boolean mousedown(MouseDownEvent ev) {
+                if (ev.b == 3 && checkhit(ev.c)) {
+                    nurgling.widgets.chunknav.ChunkNavWindow.open(ui.gui);
+                    return true;
+                }
+                return super.mousedown(ev);
+            }
+        };
         chunkNav.changed(a -> {
             NConfig.set(NConfig.Key.chunkNavOverlay, a);
             NConfig.needUpdate();
@@ -409,6 +429,57 @@ public class NMiniMapWnd extends Widget{
             follow(new MapLocator(map));
             c = new Coord(0,0);
             this.map = map;
+            levelSource = () -> {
+                nurgling.minelevel.MineLevelTracker t = tracker();
+                return((t == null) ? null : t.status());
+            };
+        }
+
+        /** Just left of the button that opens the big map, level with it. */
+        @Override
+        protected Coord levelBadgeAnchor() {
+            ACheckBox b = (parent instanceof NMiniMapWnd) ? ((NMiniMapWnd) parent).map_box : null;
+            if(b == null)
+                return(super.levelBadgeAnchor());
+            return(Coord.of(b.c.x - c.x - UI.scale(3), b.c.y - c.y + b.sz.y / 2));
+        }
+
+        private nurgling.minelevel.MineLevelTracker tracker() {
+            return(((ui != null) && (ui.gui instanceof NGameUI)) ? ((NGameUI) ui.gui).mineLevel : null);
+        }
+
+        @Override
+        public boolean mousedown(MouseDownEvent ev) {
+            if((ev.b == 3) && (levelBadge.area != null) && levelBadge.area.contains(ev.c)) {
+                openLevelMenu();
+                return(true);
+            }
+            return(super.mousedown(ev));
+        }
+
+        /** Right-click on the badge: the player sets the level of the grid they stand on. */
+        private void openLevelMenu() {
+            nurgling.minelevel.MineLevelTracker t = tracker();
+            if((t == null) || (t.status() == null))
+                return;
+            String[] opts = new String[9];
+            for(int i = 0; i < opts.length; i++)
+                opts[i] = L10n.get("minelevel.set", i + 1);
+            nurgling.NFlowerMenu menu = new nurgling.NFlowerMenu(opts) {
+                public boolean mousedown(MouseDownEvent ev) {
+                    if(super.mousedown(ev))
+                        nchoose(null);
+                    return(true);
+                }
+
+                @Override
+                public void nchoose(NPetal option) {
+                    if(option != null)
+                        t.setLevel(option.num + 1);
+                    uimsg("cancel");
+                }
+            };
+            ui.root.add(menu, ui.mc);
         }
 
         public boolean dragp(int button) {

@@ -53,6 +53,9 @@ public class NInventory extends Inventory
     private Widget stackMaxBtnRef;
     short[][] oldinv = null;
     public Gob parentGob = null;
+    /** Something this window shows changed (it opened, a tray went in or out, an item's info came in):
+     *  when it is a cheese rack, read its trays on the next tick, and again each tick until they read. */
+    private boolean cheeseRackChanged = true;
     long lastUpdate = 0;
     
     // Track pending item removals from cache (for items consumed while container is open)
@@ -83,9 +86,21 @@ public class NInventory extends Inventory
         "Coffer",
         "Large Chest",
         "Metal Cabinet",
-        "Stonecasket"
+        "Stonecasket",
+        "Jotun Clam"
     );
     
+    /** Whether a container window with this caption is recorded in the storage database. */
+    public static boolean isIndexableCaption(String caption) {
+        if (caption == null)
+            return false;
+        for (String containerType : INDEXABLE_CONTAINERS) {
+            if (caption.contains(containerType))
+                return true;
+        }
+        return false;
+    }
+
     /**
      * Check if this inventory should be indexed in database
      */
@@ -106,12 +121,9 @@ public class NInventory extends Inventory
         // Check parent window title
         Window wnd = getparent(Window.class);
         if (wnd != null && wnd.cap != null) {
-            String title = wnd.cap;
-            for (String containerType : INDEXABLE_CONTAINERS) {
-                if (title.contains(containerType)) {
-                    isIndexable = true;
-                    return true;
-                }
+            if (isIndexableCaption(wnd.cap)) {
+                isIndexable = true;
+                return true;
             }
         }
         
@@ -438,6 +450,18 @@ public class NInventory extends Inventory
     @Override
     public void addchild(Widget child, Object... args) {
         super.addchild(child, args);
+        cheeseRackChanged = true;
+    }
+
+    @Override
+    public void cdestroy(Widget w) {
+        super.cdestroy(w);
+        cheeseRackChanged = true;
+    }
+
+    /** An item in this window got new info (its contents, quality...). */
+    public void itemInfoChanged() {
+        cheeseRackChanged = true;
     }
 
     public int getNumberFreeCoord(Coord coord) throws InterruptedException
@@ -684,6 +708,14 @@ public class NInventory extends Inventory
         if(NUtils.getGameUI() == null)
             return;
         super.tick(dt);
+        if (cheeseRackChanged && ui != null && ui.core != null) {
+            if (!nurgling.cheese.CheeseRackReader.isRackInventory(this)) {
+                cheeseRackChanged = false;
+            } else {
+                cheeseRackChanged = !nurgling.cheese.CheeseRackReader.learn(this, ui.core.cheeseRacks(),
+                        System.currentTimeMillis());
+            }
+        }
         if((Boolean)NConfig.get(NConfig.Key.showInventoryNums)) {
             short[][] newInv = containerMatrix();
             boolean isDiffrent = false;
@@ -1989,8 +2021,14 @@ public class NInventory extends Inventory
      * Ctrl+Alt+Click: drop ALL items in group
      */
     private void processGroupItems(ItemGroup group, boolean reverse, String action) {
-        // Sort items by quality
-        List<WItem> items = new ArrayList<>(group.wItems);
+        // Sort items by quality. Kept items, and a stack holding one, stay -- same guard as the
+        // item-slot transfer-same/drop-same path (getSame() above): it moves as a whole.
+        List<WItem> items = new ArrayList<>();
+        for (WItem w : group.wItems) {
+            if (KeptItems.isKept(w) || KeptItems.keptInStack(w.item) > 0)
+                continue;
+            items.add(w);
+        }
         items.sort((a, b) -> {
             Double qa = getItemQuality((NGItem) a.item);
             Double qb = getItemQuality((NGItem) b.item);
@@ -2226,17 +2264,19 @@ public class NInventory extends Inventory
                 if (wdg.visible && wdg instanceof NWItem)
                 {
                     NWItem wItem = (NWItem) wdg;
+                    // Kept items stay, and so does a stack holding one: it moves as a whole
+                    if (KeptItems.isKept(wItem) || KeptItems.keptInStack(wItem.item) > 0)
+                        continue;
                     if (item.isSearched)
                     {
                         if (((NGItem) wItem.item).isSearched)
                             items.add((NGItem) wItem.item);
                     }
-                    else
+                    // Exact name: a substring match would take "River Pearl Mussel" and
+                    // "Pearl" along with "Boiled River Pearl Mussel".
+                    else if (item.name().equals(((NGItem) wItem.item).name()))
                     {
-                        if (NParser.checkName(item.name(), ((NGItem) wItem.item).name()))
-                        {
-                            items.add((NGItem) wItem.item);
-                        }
+                        items.add((NGItem) wItem.item);
                     }
                 }
             }
