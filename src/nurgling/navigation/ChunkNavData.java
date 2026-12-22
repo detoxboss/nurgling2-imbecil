@@ -12,7 +12,7 @@ import static nurgling.navigation.ChunkNavConfig.*;
  * Stores navigation data for a single game grid chunk.
  * Uses half-tile resolution: 200x200 cells (2x2 cells per tile) for 100x100 tile chunk.
  */
-public class ChunkNavData {
+public class ChunkNavData implements NavChunk {
     // Identity
     public long gridId;
     public long lastUpdated;        // System.currentTimeMillis()
@@ -268,6 +268,11 @@ public class ChunkNavData {
      */
     public ChunkPortal findPortalByPositionAndName(Coord localCoord, String gobName, int tolerance) {
         if (localCoord == null || gobName == null) return null;
+        // Small buildings are often placed side by side, closer than the tolerance;
+        // each one is a separate portal, matched by its hash only.
+        String lower = gobName.toLowerCase();
+        if (lower.contains("greenhouse") || lower.contains("primitivetent") || lower.contains("thatchedhut"))
+            return null;
         for (ChunkPortal portal : portals) {
             if (portal.localCoord != null && gobName.equals(portal.gobName)) {
                 int dx = Math.abs(portal.localCoord.x - localCoord.x);
@@ -630,6 +635,20 @@ public class ChunkNavData {
             }
         }
     }
+
+    // ========== NavChunk ==========
+
+    @Override public long gridId() { return gridId; }
+    @Override public String layer() { return layer; }
+    @Override public long instanceId() { return instanceId; }
+    @Override public long neighborNorth() { return neighborNorth; }
+    @Override public long neighborSouth() { return neighborSouth; }
+    @Override public long neighborEast() { return neighborEast; }
+    @Override public long neighborWest() { return neighborWest; }
+    @Override public List<ChunkPortal> portals() { return portals; }
+    @Override public byte[][] cells() { return walkability; }
+    @Override public Coord worldTileOrigin() { return worldTileOrigin; }
+    @Override public long lastUpdated() { return lastUpdated; }
 
     // ========== Utility Methods ==========
 

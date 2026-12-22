@@ -79,6 +79,7 @@ public class NGob
     private Coord storageCoord;
     private Boolean liftableStorage = null;
     private boolean carried = false;
+    private boolean liftNoted = false;
     private long restoreAt = 0;
     private static final long REHASH_SETTLE_MS = 500;
 
@@ -96,6 +97,9 @@ public class NGob
     }
     public long grid_id;
     public Coord gcoord;
+    /** Until when to keep asking whether this gob is a localized resource with a remembered quality; 0 = done. */
+    private long localResUntil = -1;
+    private static final long LOCAL_RES_WAIT_MS = 10_000;
     private final Queue<DelayedOverlayTask> delayedOverlayTasks = new ConcurrentLinkedQueue<>();
 
     // The HarvestSpec (if any) covering this gob's resource, cached here since resolving it
@@ -175,6 +179,7 @@ public class NGob
     
     // Flag to track if crop marker was already added
     private boolean cropMarkerAdded = false;
+    private boolean storageIconAdded = false;
     // Flag to track if garden pot marker was already added
     private boolean gardenPotMarkerAdded = false;
 
@@ -220,12 +225,24 @@ public class NGob
      * Gob ticks run on pool threads that carry no session binding, so resolving through
      * NUtils.getGameUI() would silently target whichever session is currently rendered.
      */
-    private static NGameUI ownerGui(Gob gob)
+    public static NGameUI ownerGui(Gob gob)
     {
         if (gob == null || gob.glob == null || gob.glob.sess == null)
             return null;
         SessionContext ctx = SessionManager.getInstance().findBySession(gob.glob.sess);
         return (ctx == null) ? null : ctx.getGameUI();
+    }
+
+    /** A localized resource's remembered quality goes back on it once its icon and grid are known. */
+    private void restoreLocalResQuality()
+    {
+        long now = System.currentTimeMillis();
+        if (localResUntil < 0)
+            localResUntil = now + LOCAL_RES_WAIT_MS;
+        NGameUI owner = ownerGui(parent);
+        boolean settled = owner != null && (owner.localRes == null || owner.localRes.restore(parent));
+        if (settled || now > localResUntil)
+            localResUntil = 0;
     }
 
     private static class DelayedOverlayTask
@@ -895,6 +912,16 @@ public class NGob
                         ));
                     }
 
+                    if (!storageIconAdded)
+                    {
+                        Float iconZ = NStorageIconOverlay.heightFor(name);
+                        if (iconZ != null)
+                        {
+                            parent.addcustomol(new NStorageIconOverlay(parent, iconZ));
+                            storageIconAdded = true;
+                        }
+                    }
+
                     if (NParser.checkName(name, PLANTS_ALIAS) && cachedShowCropStage && !cropMarkerAdded)
                     {
                         parent.addcustomol(new NCropMarker(parent));
@@ -913,11 +940,16 @@ public class NGob
                         if (mineSpec.isRect())
                             parent.addcustomol(new NMiningSupport(parent, mineSpec.widthTiles, mineSpec.lengthTiles));
                         else
+                        {
                             parent.addcustomol(new NMiningSupport(parent, mineSpec.circleRadius));
+                            parent.addcustomol(new nurgling.overlays.NMineSupportRadius(parent, mineSpec.circleRadius));
+                        }
                     }
                         if (name.contains("gfx/terobjs/dframe") || name.contains("gfx/terobjs/cheeserack"))
                         {
                             customMask = true;
+                            if (name.equals(nurgling.cheese.CheeseRackShelves.RACK_RES))
+                                parent.addcustomol(new nurgling.overlays.NCheeseRackOverlay(parent));
                         } else if (name.contains("gfx/terobjs/barrel"))
                         {
                             customMask = true;
@@ -1059,7 +1091,7 @@ public class NGob
 
     /**
      * Check if container is visually empty using model attribute.
-     * Works for: chest, cupboard, barrel, dframe, cheeserack, jotunclam
+     * Works for: chest, largechest, cupboard, barrel, dframe, cheeserack, jotunclam
      * @return true if container is visually empty (FREE status)
      */
     public boolean isContainerEmpty()
@@ -1071,7 +1103,7 @@ public class NGob
 
     /**
      * Check if container is visually full using model attribute.
-     * Works for: chest, cupboard, barrel, dframe, cheeserack, jotunclam
+     * Works for: chest, largechest, cupboard, barrel, dframe, cheeserack, jotunclam
      * @return true if container is visually full (FULL status)
      */
     public boolean isContainerFull()
@@ -1144,6 +1176,28 @@ public class NGob
         }
     }
 
+    /**
+     * Remembers what the player lifts, for the Carrier window's "Seen lifted" buttons: once per gob,
+     * the first time it is seen following this session's player.
+     */
+    private void noteLiftedByPlayer()
+    {
+        if (liftNoted || name == null || !name.startsWith("gfx/terobjs/"))
+            return;
+        Following fl = parent.getattr(Following.class);
+        if (fl == null)
+            return;
+        // Resolved through this gob's own owning session, not NUtils.getGameUI()/playerID() --
+        // gob ticks run on pool threads with no UI binding, same reason restoreLocalResQuality()
+        // above uses ownerGui(). parent.glob matching the owner's glob is implied by ownerGui()
+        // resolving through gob.glob.sess in the first place.
+        NGameUI owner = ownerGui(parent);
+        if (owner == null || owner.map == null || fl.tgt != owner.map.plgob)
+            return;
+        liftNoted = true;
+        nurgling.tools.LiftSeen.note(name);
+    }
+
     public void tick(double dt)
     {
         if (NUtils.getGameUI() != null)
@@ -1167,6 +1221,8 @@ public class NGob
             }
 
 
+            noteLiftedByPlayer();
+
             if (hash == null)
             {
                 Object[] place = computePlace();
@@ -1179,6 +1235,8 @@ public class NGob
             }
             else
             {
+                if (localResUntil != 0)
+                    restoreLocalResQuality();
                 if (liftableStorage == null && name != null)
                     liftableStorage = name.equals("gfx/terobjs/barrel")
                             || nurgling.areas.NContext.contcaps.containsKey(name);

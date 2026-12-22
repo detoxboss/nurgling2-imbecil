@@ -45,6 +45,8 @@ public class NConfig
         toolbelts,
         resizeprop,
         showCropStage,
+        showCheeseRackTrays,
+        showStorageIcons,
         nightVision,
         nightVisionBrightness,
         showBB,
@@ -81,6 +83,7 @@ public class NConfig
         blueprintplanterprop,
         autofloweractionprop,
         carrierprop,
+        liftSeen,
         areamoverprop,
         prepblockprop,
         prepboardprop,
@@ -101,6 +104,10 @@ public class NConfig
         claydiggerprop,
         miningol,
         minesweeperol,
+        showMineLevel,
+        levelOverlay,
+        levelOverlayOpacity,
+        levelOverlayMarks,
         miningoverlaymemory,
         masterminerprop,
         masterminermarkingconfig,
@@ -132,8 +139,8 @@ public class NConfig
         shoretracerprop,
         riverexplorerprop,
         questNotified, lpassistent, fishingsettings, boatfishingsettings,
-        serverNode, serverUser, serverPass, postgresMaxConnections, ndbenable, shareHearthSecret, autoHearthSecret, sharePosition, showPeerPositions, todoNotify, dbGrantRole, dbStatsOverlay, mapShareMarkers, harvestautorefill, cleanupQContainers, autoEquipTravellersSacks, qualityGrindSeedingPatter, postgres, sqlite, dbFilePath, simplecrops,
-        temsmarktime, exploredAreaEnable, chunkNavOverlay, minimapTogglesShown, player_box, player_fov, temsmarkdist, tempmark, tempmarkIgnoreDist, gridbox, gridWallColor, gridDiagonals, gridDiagonalColor, useGlobalPf, useHFinGlobalPF, boxFillColor, boxEdgeColor, boxLineWidth, ropeAfterFeeding, ropeAfterTaiming, eatingConf, deersprop,dropConf, printpfmap, showPlayerCoords, fonts,
+        serverNode, serverUser, serverPass, postgresMaxConnections, ndbenable, shareHearthSecret, autoHearthSecret, sharePosition, showPeerPositions, todoNotify, dbGrantRole, dbStatsOverlay, mapShareMarkers, harvestautorefill, cleanupQContainers, qfarmerStashScythe, autoEquipTravellersSacks, qualityGrindSeedingPatter, postgres, sqlite, dbFilePath, simplecrops,
+        temsmarktime, exploredAreaEnable, chunkNavOverlay, navMapNew, navMapShadow, navMapPause, pfFast, pfShadow, minimapTogglesShown, player_box, player_fov, temsmarkdist, tempmark, tempmarkIgnoreDist, gridbox, gridWallColor, gridDiagonals, gridDiagonalColor, useGlobalPf, allowCarts, useHFinGlobalPF, boxFillColor, boxEdgeColor, boxLineWidth, ropeAfterFeeding, ropeAfterTaiming, eatingConf, deersprop,dropConf, printpfmap, showPlayerCoords, fonts,
         areaRankPresets,  // Map of areaId -> Map of animalType -> presetName
         shortCupboards,
         shortPalisades,
@@ -145,6 +152,9 @@ public class NConfig
         ignoreStrawInFarmers,
         persistentBarrelLabels,
         uniformBiomeColors,
+        reliefMap,           // minimap/map window: shaded relief from the saved heights
+        reliefStrength,      // relief shading strength, percent (100 = normal)
+        levelPlanWorldBorder, // leveling plans: draw each plan's border on the ground in the world
         inventoryRightPanelShow,
         craftUseStorage,     // craft window: autocraft may fetch inputs with no area from the Storage Items index
         inventoryRightPanelMode,
@@ -174,6 +184,7 @@ public class NConfig
         rememberInvListFilters, // InventoryListFilters: new inventories inherit the active one's list filters
         milestones,          // MilestoneRegistry's persisted gobHash -> {location, destinations[]} map
         milestoneTracking,   // Whether MilestoneTracker passively records signpost/milestone travel
+        kinOnlineSound,      // Whether the "X is now online." kin message plays its chime
         roadTags,            // RoadTags' private per-post road labels shown in milestone windows
         tunnelingBot,        // TunnelingDialog's last choices (direction, support, sides, wings, road, ore stop)
         waypointRetryOnStuck,
@@ -204,6 +215,7 @@ public class NConfig
         showBeehiveRadius,
         showTroughRadius,
         showMoundBedRadius,
+        showMineSupportRadius,
         showDamageShields,
         disableTileSmoothing,
         disableTileTransitions,
@@ -211,10 +223,16 @@ public class NConfig
         darkenDeepOcean,
         disableDrugEffects,
         showFishNodes,
+        showFishWorldIcons,
         fishNodeLink,
+        rememberedGround,
+        rememberedGroundRange,
+        rememberedGroundWash,
+        rememberedGroundDetail,
         disableEasterEggs,
         easterEggSeen,
         simpleInspect,
+        localResTracking,
         showSpeedometer,
         showPathLine,
         squadPathfind,
@@ -222,7 +240,14 @@ public class NConfig
         squadFormation,
         squadGroups,
         squadAutoView,
+        commanderEdgeScroll,
+        commanderQuickBar,
+        commanderLayout,
         decoupledRender,
+        plagueSkin,
+        nurglingify,
+        charselSmoke,
+        charselArt,
         pathLineWidth,
         pathLineColor,
         parasiteBotEnabled,
@@ -239,6 +264,8 @@ public class NConfig
         buttonStyle,
         newUi,
         showQuestGiverNames,
+        questGiverMapStatus,
+        questGiverMapDim,
         showThingwallNames,
         showPartyMemberNames,
         trackingVectors,
@@ -250,6 +277,7 @@ public class NConfig
         combatShowEstimatedAgility,
         combatShowHealthBar,
         combatShowStaminaBar,
+        combatShowCreatureHp,
         combatIncludeHHPText,
         combatColorOffbalance,
         combatColorReeling,
@@ -304,6 +332,8 @@ public class NConfig
         // Combat reactor settings
         combatReactorEnabled,
         combatReactorDefenseThreshold,
+        // Finery forge bot: no new batch below this energy (0 = off)
+        ffMinEnergy,
         // Bot path display
         showBotPathOnMinimap,
         showBotPathOnGround,
@@ -339,7 +369,15 @@ public class NConfig
         // Coloured durability bar on worn items (default on)
         showDurabilityBars,
         // Salt / pepper / truffle icons on seasoned items (default on)
-        showSpiceMarks
+        showSpiceMarks,
+        // Bard bot: last song, part ("" = auto melody, "*" = all parts), instrument, transpose ("auto" or semitones), tempo %, loop, play all songs
+        bardSong,
+        bardPart,
+        bardInstrument,
+        bardTranspose,
+        bardTempo,
+        bardLoop,
+        bardPlayAll
     }
 
     public enum BBDisplayMode
@@ -383,6 +421,8 @@ public class NConfig
         conf.put(Key.is_real_time, true);
         conf.put(Key.numbelts, 3);
         conf.put(Key.showCropStage, false);
+        conf.put(Key.showCheeseRackTrays, true);
+        conf.put(Key.showStorageIcons, true);
         conf.put(Key.nightVision, false);
         conf.put(Key.nightVisionBrightness, 0.65);
         conf.put(Key.showBB, false);
@@ -410,6 +450,13 @@ public class NConfig
         conf.put(Key.equipBonusesExpanded, false);
         conf.put(Key.showDurabilityBars, true);
         conf.put(Key.showSpiceMarks, true);
+        conf.put(Key.bardSong, "");
+        conf.put(Key.bardPart, "");
+        conf.put(Key.bardInstrument, "Any");
+        conf.put(Key.bardTranspose, "auto");
+        conf.put(Key.bardTempo, 100);
+        conf.put(Key.bardLoop, false);
+        conf.put(Key.bardPlayAll, false);
         conf.put(Key.showGrid, false);
         conf.put(Key.showView, false);
         conf.put(Key.showTreeIcons, true);
@@ -424,6 +471,10 @@ public class NConfig
         conf.put(Key.baseurl, "https://raw.githubusercontent.com/aleksandrsvoboda/nurgling-release/stable/ver");
         conf.put(Key.miningol, true);
         conf.put(Key.minesweeperol, true);
+        conf.put(Key.showMineLevel, true);
+        conf.put(Key.levelOverlay, -1);        // Big map: the level drawn over the shown one; -1 = none
+        conf.put(Key.levelOverlayOpacity, 50); // Percent, 10-90
+        conf.put(Key.levelOverlayMarks, true);
         conf.put(Key.miningoverlaymemory, new ArrayList<NMiningOverlayMemory>());
         conf.put(Key.masterminerprop, new ArrayList<NMasterMinerProp>());
         conf.put(Key.masterminermarkingconfig, new ArrayList<NMasterMinerMarkingConfig>());
@@ -453,6 +504,7 @@ public class NConfig
         conf.put(Key.lpassistent, false);
         conf.put(Key.simplecrops, true);
         conf.put(Key.simpleInspect, false);
+        conf.put(Key.localResTracking, true);
         conf.put(Key.ndbenable, false);
         conf.put(Key.shareHearthSecret, true);
         /* Live position markers are on out of the box: everyone sharing a database has already
@@ -466,9 +518,11 @@ public class NConfig
         conf.put(Key.dbStatsOverlay, false);
         conf.put(Key.harvestautorefill, false);
         conf.put(Key.cleanupQContainers, false);
+        conf.put(Key.qfarmerStashScythe, false);
         conf.put(Key.autoEquipTravellersSacks, false);
         conf.put(Key.qualityGrindSeedingPatter, "4x1");
         conf.put(Key.useGlobalPf, false);
+        conf.put(Key.allowCarts, false);
         conf.put(Key.useHFinGlobalPF, false);
         conf.put(Key.sqlite, false);
         conf.put(Key.postgres, false);
@@ -480,6 +534,17 @@ public class NConfig
         conf.put(Key.serverUser, "");
         conf.put(Key.exploredAreaEnable, false);
         conf.put(Key.chunkNavOverlay, false);
+        // Navigation map: false = classic (chunknav/), true = new (chunknav3/). Shadow = also record the new one while classic is used.
+        // Fork override: upstream defaults this on; this fork's own ChunkNav navigation work
+        // (docs/land-navigation-research.md, docs/audit/capability-navigation.md) has real runtime
+        // verification behind the classic map and none behind chunknav3 in this fork yet, so default
+        // stays conservative (classic) until the new map gets the same live testing. Still toggleable.
+        conf.put(Key.navMapNew, false);
+        conf.put(Key.navMapShadow, false);
+        conf.put(Key.navMapPause, false);
+        // Pathfinder search: fast (FastSearch, same paths as the classic Graph) or classic; shadow = run both and log the comparison.
+        conf.put(Key.pfFast, false);
+        conf.put(Key.pfShadow, false);
         conf.put(Key.minimapTogglesShown, true);
         conf.put(Key.player_box, false);
         conf.put(Key.player_fov, false);
@@ -509,6 +574,9 @@ public class NConfig
         conf.put(Key.boxLineWidth, 4);
         conf.put(Key.persistentBarrelLabels, false);
         conf.put(Key.uniformBiomeColors, false);
+        conf.put(Key.reliefMap, true);
+        conf.put(Key.reliefStrength, 100);
+        conf.put(Key.levelPlanWorldBorder, true);
         conf.put(Key.inventoryRightPanelShow, false);
         conf.put(Key.craftUseStorage, false);
         conf.put(Key.inventoryRightPanelMode, "EXPANDED");
@@ -546,6 +614,7 @@ public class NConfig
         conf.put(Key.rememberInvListFilters, false);
         conf.put(Key.milestones, "");
         conf.put(Key.milestoneTracking, true);
+        conf.put(Key.kinOnlineSound, true);
         conf.put(Key.roadTags, "");
         conf.put(Key.tunnelingBot, "");
         conf.put(Key.waypointRetryOnStuck, true);
@@ -559,7 +628,14 @@ public class NConfig
         conf.put(Key.squadFormation, "GRID");
         conf.put(Key.squadGroups, "");
         conf.put(Key.squadAutoView, true);
+        conf.put(Key.commanderEdgeScroll, true);
+        conf.put(Key.commanderQuickBar, "");
+        conf.put(Key.commanderLayout, "");
         conf.put(Key.decoupledRender, false);
+        conf.put(Key.plagueSkin, false);
+        conf.put(Key.nurglingify, false);
+        conf.put(Key.charselSmoke, true);
+        conf.put(Key.charselArt, 0);
         conf.put(Key.pathLineWidth, 4);
         conf.put(Key.pathLineColor, new Color(255, 255, 0));  // Yellow
 
@@ -682,6 +758,7 @@ public class NConfig
         conf.put(Key.showBeehiveRadius, false);
         conf.put(Key.showTroughRadius, false);
         conf.put(Key.showMoundBedRadius, false);
+        conf.put(Key.showMineSupportRadius, false);
 
         // Damage shields display
         conf.put(Key.showDamageShields, true);
@@ -693,7 +770,13 @@ public class NConfig
         conf.put(Key.darkenDeepOcean, false);
         conf.put(Key.disableDrugEffects, true);  // Default to disabled for better performance
         conf.put(Key.showFishNodes, false);
+        conf.put(Key.showFishWorldIcons, false);
         conf.put(Key.fishNodeLink, 14);  // Splash points this close (tiles) belong to one fish node
+        // Remembered ground: explored terrain drawn past the live area, from the map file
+        conf.put(Key.rememberedGround, false);
+        conf.put(Key.rememberedGroundRange, 8);     // grids around the character
+        conf.put(Key.rememberedGroundWash, 50);     // percent toward grey
+        conf.put(Key.rememberedGroundDetail, 100);  // percent: how far each level of detail reaches
         conf.put(Key.disableEasterEggs, false);
         conf.put(Key.easterEggSeen, false);
         
@@ -712,6 +795,8 @@ public class NConfig
         
         // Map marker name display settings
         conf.put(Key.showQuestGiverNames, true);
+        conf.put(Key.questGiverMapStatus, true);
+        conf.put(Key.questGiverMapDim, true);
         conf.put(Key.showThingwallNames, true);
         conf.put(Key.showPartyMemberNames, true);
         
@@ -726,6 +811,7 @@ public class NConfig
         conf.put(Key.combatShowEstimatedAgility, true);
         conf.put(Key.combatShowHealthBar, true);
         conf.put(Key.combatShowStaminaBar, true);
+        conf.put(Key.combatShowCreatureHp, true);
         conf.put(Key.combatIncludeHHPText, false);
         conf.put(Key.combatColorOffbalance, nurgling.conf.NCombatData.DEF_GREEN);
         conf.put(Key.combatColorReeling, nurgling.conf.NCombatData.DEF_YELLOW);
@@ -821,6 +907,8 @@ public class NConfig
         // Combat reactor settings
         conf.put(Key.combatReactorEnabled, false);
         conf.put(Key.combatReactorDefenseThreshold, 40); // Minimum opening value worth clearing
+        // Finery forge bot: no new batch below this energy (0 = off)
+        conf.put(Key.ffMinEnergy, 3000);
 
         // Bot path display
         conf.put(Key.showBotPathOnMinimap, false);
@@ -1240,6 +1328,22 @@ public class NConfig
      */
     public String getForageFindsPath() {
         return getProfileAwarePath("forage_finds.nurgling.json");
+    }
+
+    /** Localized resource qualities kept while no database is connected, and where node timers came from. */
+    public String getLocalResPath() {
+        return getProfileAwarePath("localres.nurgling.json");
+    }
+
+    /**
+     * Gets the dynamic path for the leveling plans file
+     */
+    public String getLevelPlansPath() {
+        return getProfileAwarePath("level_plans.nurgling.json");
+    }
+
+    public String getMineLevelsPath() {
+        return getProfileAwarePath("mine_levels.nurgling.json");
     }
 
     /**
@@ -2041,7 +2145,24 @@ public class NConfig
             String jsonString = new String(Files.readAllBytes(Paths.get(path)), "UTF-8");
 
             JSONObject jsonObject = new JSONObject(jsonString);
-            botmod = new NCore.BotmodSettings((String) jsonObject.get("user"), (String) jsonObject.get("password"), (String) jsonObject.get("character"), jsonObject.getInt("scenarioId"));
+            // No password: log in with the token saved for this user. No scenario: a "cartTest" may say what to run instead.
+            botmod = new NCore.BotmodSettings((String) jsonObject.get("user"), jsonObject.optString("password", null), (String) jsonObject.get("character"), jsonObject.has("scenarioId") ? jsonObject.getInt("scenarioId") : null);
+            if (jsonObject.has("cartTest")) {
+                JSONObject ct = jsonObject.getJSONObject("cartTest");
+                botmod.cartTest = true;
+                botmod.cartTestFrom = ct.optString("from", null);
+                botmod.cartTestTo = ct.optString("to", null);
+                botmod.cartTestLaps = ct.optInt("laps", 2);
+                botmod.cartTestRandom = ct.optBoolean("random", false);
+                botmod.cartTestMinutes = ct.optInt("minutes", 20);
+                botmod.cartTestMaxHops = ct.optInt("maxHops", 4);
+                botmod.cartTestSeed = ct.optLong("seed", 1);
+                botmod.cartTestStayOpen = ct.optBoolean("stayOpen", false);
+                botmod.cartTestMounted = ct.optBoolean("mounted", false);
+                botmod.cartTestOpenPiles = ct.optInt("openPiles", 0);
+                botmod.cartTestHouseTrip = ct.optBoolean("houseTrip", false);
+                botmod.cartTestDumpPortals = ct.optBoolean("dumpPortals", false);
+            }
 
             // Set stack trace file if provided (for autorunner debugging)
             if (jsonObject.has("stackTraceFile")) {

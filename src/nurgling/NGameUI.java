@@ -24,6 +24,8 @@ import static haven.Inventory.invsq;
 public class NGameUI extends GameUI
 {
     public boolean nomadMod = false;
+    /** Set only by CartHauler while this session's character has a cart tied; null otherwise. */
+    public volatile nurgling.actions.cart.CartTow cartTow = null;
     public NBotsMenu botsMenu;
     public NAlarmWdg alarmWdg;
     public StarvationAlertWidget starvationAlertWidget;
@@ -45,6 +47,8 @@ public class NGameUI extends GameUI
     public NEquipProxy nep;
     /** System notices from the server, so bots can react to text-only events. */
     public final NNoticeLog notices = new NNoticeLog();
+    /** Red damage seen on creatures, for the HP bar over fight opponents. */
+    public final nurgling.combat.CreatureDamage creatureDamage = new nurgling.combat.CreatureDamage();
     public NBeltProxy nbp;
     private SwimmingStatusBuff swimmingBuff = null;
     private TrackingStatusBuff trackingBuff = null;
@@ -54,10 +58,19 @@ public class NGameUI extends GameUI
     public DrinkMeter drinkMeter;
     /** This world's timers; the same instance for every session on the world. */
     public nurgling.timers.TimerStore timerStore;
+    /** Localized resources: quality and timers from inspecting and collecting. */
+    public nurgling.localres.LocalRes localRes;
     /** This world's forage finds; the same instance for every session on the world. */
     public nurgling.forage.ForageStore forageStore;
+    /** This world's leveling plans; shared with every other session on the world. */
+    public nurgling.leveling.LevelPlans levelPlans;
+    public nurgling.widgets.LevelPlanWindow levelPlanWindow = null;
     public nurgling.forage.ForageRecorder forageRecorder;
     public monitoring.PileWatch pileWatch;
+    public monitoring.PileLedger pileLedger;
+    public monitoring.CharacterItems characterItems;
+    public nurgling.equipment.AmmoCounter ammo;
+    public nurgling.minelevel.MineLevelTracker mineLevel;
     public nurgling.widgets.ForageSearchWindow forageSearchWindow = null;
     public nurgling.timers.TimerNotifier timerNotifier;
     public nurgling.todo.TaskDeadlines taskDeadlines;
@@ -67,6 +80,8 @@ public class NGameUI extends GameUI
     public WaypointMovementService waypointMovementService;
     public PingService pingService;
     public FishLocationService fishLocationService;
+    /** Items the player marked to keep in the inventory; bots pass over them. */
+    public final nurgling.tools.KeptItems keptItems;
     public nurgling.todo.TodoStore todoStore;
     public PeerPositionService peerPositionService;
     /** Quest sharing with villagers on the database; written by QuestShareDbService, read by the tracker. */
@@ -79,6 +94,8 @@ public class NGameUI extends GameUI
     public MineralSearchWindow mineralSearchWindow = null;
     public final Map<String, TreeLocationDetailsWindow> openTreeDetailWindows = new HashMap<>();
     public LabeledMarkService labeledMarkService;
+    /** Marks "Something glimmers in the vein." on the map; see {@link nurgling.tools.GlimmerWatch}. */
+    public nurgling.tools.GlimmerWatch glimmers;
     public MapToolsWindow mapToolsWindow = null;
     public RouteWalkerWindow routeWalkerWindow = null;
     public StudyDeskPlannerWidget studyDeskPlanner = null;
@@ -174,6 +191,7 @@ public class NGameUI extends GameUI
     public NGameUI(String chrid, long plid, String genus, NUI nui)
     {
         super(chrid, plid, genus, nui);
+        keptItems = new nurgling.tools.KeptItems(genus, chrid);
 
         // Initialize world-specific profile
         nurgling.profiles.ConfigFactory.initializeProfile(genus);
@@ -204,6 +222,8 @@ public class NGameUI extends GameUI
                                                              squadPanel.sz.add(NDraggableWidget.delta)));
         if(!squadPlaced)
             squadWdg.target_c = new Coord(sz.x - squadWdg.sz.x - UI.scale(20), UI.scale(220));
+        // Commander screen (Alt+G): theater bar, character cards, order panel, alerts; each hides itself outside the mode
+        nurgling.sessions.commander.CommanderHud.install(this);
         itemsForSearch = new NSearchItem();
         // Replace Cal with NCal to keep calendar customizations in nurgling package
         Widget oldCalendarWidget = null;
@@ -275,6 +295,8 @@ public class NGameUI extends GameUI
         peerPositionService = new PeerPositionService(this);
         villageQuests = new nurgling.widgets.quest.VillageQuestStore();
         treeLocationService = new TreeLocationService(this, genus);
+        // Before the mark service: it registers the glimmer icon ahead of any saved copy.
+        glimmers = new nurgling.tools.GlimmerWatch(this);
         labeledMarkService = new LabeledMarkService(this, genus);
         // These widgets depend on areas which is created in GameUI constructor
         // Position NEditFolderName relative to areas widget
@@ -287,8 +309,14 @@ public class NGameUI extends GameUI
         // Timers: the store is per world, the widgets per session
         timerStore = nurgling.sessions.SessionManager.getInstance().timerStore(genus);
         forageStore = nurgling.sessions.SessionManager.getInstance().forageStore(genus);
+        localRes = new nurgling.localres.LocalRes(this, nurgling.sessions.SessionManager.getInstance().localResStore(genus));
+        levelPlans = nurgling.sessions.SessionManager.getInstance().levelPlans(genus);
         forageRecorder = new nurgling.forage.ForageRecorder(this);
         pileWatch = new monitoring.PileWatch(this);
+        pileLedger = new monitoring.PileLedger(this);
+        characterItems = new monitoring.CharacterItems(this);
+        ammo = new nurgling.equipment.AmmoCounter(this);
+        mineLevel = new nurgling.minelevel.MineLevelTracker(this, nurgling.sessions.SessionManager.getInstance().mineLevels(genus));
         timerNotifier = new nurgling.timers.TimerNotifier(this);
         taskDeadlines = new nurgling.todo.TaskDeadlines(this);
         add(timersPanel = new nurgling.widgets.timers.TimersPanel(), new Coord(100, 100));
@@ -384,11 +412,31 @@ public class NGameUI extends GameUI
             forageRecorder.tick();
         if(pileWatch != null)
             pileWatch.tick();
+        if(pileLedger != null)
+            pileLedger.tick();
+        if(characterItems != null)
+            characterItems.tick();
+        if(ammo != null)
+            ammo.tick();
+        if(mineLevel != null)
+            mineLevel.tick();
+        /* Last, so widgets that show themselves every tick are hidden again before anything is drawn. */
+        commanderScreen.tick();
+    }
+
+    @Override
+    public void destroy() {
+        /* Before the children go: a game UI torn down with its whole UI only gets dispose(), so that flushes too */
+        if(characterItems != null)
+            characterItems.flush();
+        super.destroy();
     }
 
     @Override
     public void dispose() {
         focusGuard.reset();
+        if(characterItems != null)
+            characterItems.flush();
         nurgling.plugins.NPluginManager.onGameUIDisposed(this);
         if(atlas != null) atlas.flush();
         if(todoStore != null)
@@ -405,6 +453,10 @@ public class NGameUI extends GameUI
         if(mmap != null && mmap instanceof NCornerMiniMap) {
             ((NCornerMiniMap) mmap).exploredArea.saveOnTeardown();
         }
+        if(levelPlans != null)
+            levelPlans.flush();
+        if(mineLevel != null)
+            mineLevel.store().flush();
         /* Take this character's published position out on the way down. It would age out on its own
          * within the minute, but that minute is a minute of showing someone who has left, and
          * "logged out" and "standing still" are exactly the two states these markers exist to tell
@@ -1277,16 +1329,36 @@ public class NGameUI extends GameUI
 
 
 
+    /** An inspected crafting station's quality goes to station_qualities; anything else is only labelled. */
+    private void recordStation(Gob gob, int q) {
+        if (gob.ngob == null || !nurgling.tools.StationCatalog.isStation(gob.ngob.name)
+                || !(Boolean) NConfig.get(NConfig.Key.ndbenable) || NCore.databaseManager == null)
+            return;
+        nurgling.db.service.StationQualityService stations = NCore.databaseManager.getStationQualityService();
+        String hash = gob.ngob.storageHash();
+        Coord at = gob.ngob.storageCoord();
+        if (stations == null || hash == null || at == null)
+            return;
+        stations.inspected(new nurgling.db.dao.StationQualityDao.Station(hash, gob.ngob.name, q,
+                gob.ngob.storageGridId(), at.toString(), chrid, System.currentTimeMillis()));
+    }
+
     public boolean msg(UI.Notice msg) {
         String text = msg.message();
         notices.add(text);
-        if (text != null && text.contains("Quality")) {
+        if (glimmers != null)
+            glimmers.onNotice(text);
+        if (localRes != null && localRes.onNotice(text, map.clickedGob != null ? map.clickedGob.gob : null)) {
+            map.clickedGob = null;
+        } else if (text != null && text.contains("Quality")) {
             if(map.clickedGob!=null)
             {
                 Matcher m = Pattern.compile("Quality: (\\d+)").matcher(text);
                 if(m.matches()) {
                     try {
-                        map.clickedGob.gob.addcustomol(new QualityOl(map.clickedGob.gob, Integer.parseInt(m.group(1))));
+                        int q = Integer.parseInt(m.group(1));
+                        map.clickedGob.gob.addcustomol(new QualityOl(map.clickedGob.gob, q));
+                        recordStation(map.clickedGob.gob, q);
                     } catch (NumberFormatException ignored) {
                     } finally {
                         map.clickedGob = null;
@@ -1441,6 +1513,8 @@ public class NGameUI extends GameUI
         } else togglewnd(atlasWindow);
     }
     private final java.util.List<Widget> photohidden = new java.util.ArrayList<>();
+    /** Commander mode's own screen: the character's widgets hidden while it is on. */
+    public final nurgling.sessions.commander.CommanderScreen commanderScreen = new nurgling.sessions.commander.CommanderScreen(this);
 
     public void photomode(boolean on) {
         if (on == nurgling.render.Photo.on)
@@ -1452,7 +1526,7 @@ public class NGameUI extends GameUI
             }
             photohidden.clear();
             for (Widget w = child; w != null; w = w.next) {
-                if ((w != map) && w.visible) {
+                if ((w != map) && w.visible && !w.detached) {
                     photohidden.add(w);
                     w.hide();
                 }
@@ -1470,11 +1544,12 @@ public class NGameUI extends GameUI
         }
     }
 
-    /** Adds {@code :squad probe}; see nurgling.sessions.squad.SquadProbe. */
+    /** Adds {@code :squad probe} (nurgling.sessions.squad.SquadProbe) and {@code :commander} (nurgling.sessions.commander.CommanderProbe). */
     @Override
     public Map<String, Console.Command> findcmds() {
         Map<String, Console.Command> cmds = new TreeMap<>(super.findcmds());
         cmds.put("squad", (cons, args) -> nurgling.sessions.squad.SquadProbe.run(this, args));
+        cmds.put("commander", (cons, args) -> nurgling.sessions.commander.CommanderProbe.run(this, args));
         return cmds;
     }
 

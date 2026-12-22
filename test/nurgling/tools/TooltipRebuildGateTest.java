@@ -81,4 +81,32 @@ class TooltipRebuildGateTest {
         /* build produced nothing: built() is not called */
         assertTrue(g.shouldRebuild(false, 1.001));
     }
+
+    /**
+     * {@link TooltipRebuildGate#invalidate()} (added for the 2026-12-22 sync's kept-item
+     * integration in NWItem): forces an immediate rebuild even though observe()'s own signals
+     * (Shift, info identity) haven't changed - this is how a caller-tracked signal observe()
+     * doesn't itself cover (kept-ness) gets to drop the cache.
+     */
+    @Test
+    void invalidateForcesAnImmediateRebuildWithNoObserveSignalChange() {
+        TooltipRebuildGate g = built(10);
+        g.observe(false, info); // same shift, same info - nothing observe() itself would flag
+        assertTrue(g.present());
+        assertFalse(g.shouldRebuild(false, 10.01), "unchanged so far");
+
+        g.invalidate();
+
+        assertFalse(g.present());
+        assertTrue(g.shouldRebuild(false, 10.01), "invalidate() must not wait for the rebuild interval");
+    }
+
+    @Test
+    void invalidateThenBuiltClearsTheForcedState() {
+        TooltipRebuildGate g = built(10);
+        g.invalidate();
+        g.built(10.01);
+        assertTrue(g.present());
+        assertFalse(g.shouldRebuild(false, 10.02), "a fresh build after invalidate() must stick");
+    }
 }

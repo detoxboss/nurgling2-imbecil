@@ -20,17 +20,16 @@ class NConfigSyncKeysTest {
         for (NConfig.Key k : NConfig.Key.values())
             names.add(k.name());
         assertEquals(NConfig.Key.values().length, names.size());
-        // 296 at the merge base + 12 fork + 7 upstream-only (autoDrinkThreshold was added by both),
-        // + 2 fork keys since (keyboardFocusGuard, rememberInvListFilters), + 5 upstream keys from the
-        // 2026-11-05 sync (mapClaimsShown, showThingwallLinks, botFavourites, disableEasterEggs,
-        // easterEggSeen) + 1 fork key from the same sync (shoretracerprop, WorldExplorer/Shore
-        // Tracer split - see docs/fork-customization-ledger.md), + 30 fork keys from the Land Survey
-        // editor overhaul (nurgling.survey.SurveySettings - see docs/fork-customization-ledger.md),
-        // + 1 fork key from the Phase 2 terrain constraint engine (surveyTerrainConstraintMode -
-        // see nurgling.survey.SurveyConstraintValidator) = 354, + 9 upstream keys from the
-        // 2026-11-14 sync (riverexplorerprop, boatfishingsettings, showFishNodes, fishNodeLink,
-        // squadPathfind, squadStopBots, squadFormation, squadGroups, squadAutoView).
-        assertEquals(363, names.size());
+        // 363 at the 2026-11-14 merge base (see history above) + the 2026-12-22 sync's union: 318
+        // keys shared by both sides at that cycle's merge base, +43 upstream-only keys (Bard,
+        // Commander layout/quickbar, navigation map v3/fast pathfinder, cart hauling, horseback,
+        // leveling planner, remembered ground, relief map, mine support radius, and others), +45
+        // fork-only keys (Combat Reactor, equipment bonuses/durability/spice marks, FocusGuard,
+        // Land Survey overhaul and terrain constraints, and the rest already covered above) = 406.
+        // Verified by independently diffing each side's enum constant set against the shared merge
+        // base: 318/361/363 respectively, zero keys added independently by both sides under the
+        // same name, so the union is a plain sum with no collision to reconcile.
+        assertEquals(406, names.size());
         for (String fork : new String[] {"gobInstanceConf", "kinGroupLabels", "villageGroupLabels",
                 "lpassistantbotprop", "autoDrinkThreshold", "showPlayerCoords", "stackSizeLearning",
                 "combatReactorEnabled", "combatReactorDefenseThreshold", "equipBonusesExpanded",

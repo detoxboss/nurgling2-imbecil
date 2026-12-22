@@ -66,9 +66,25 @@ public class SessionManager {
     /** One timer store per world, shared by every session logged into it; see {@link nurgling.timers.TimerStore}. */
     private final ConcurrentHashMap<String, nurgling.timers.TimerStore> timerStores = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, nurgling.forage.ForageStore> forageStores = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, nurgling.localres.LocalResStore> localResStores = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, nurgling.leveling.LevelPlans> levelPlans = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, nurgling.minelevel.MineLevelStore> mineLevels = new ConcurrentHashMap<>();
 
     /** Characters selected for squad orders; declared after {@code listeners}, which it registers in. */
     private final nurgling.sessions.squad.Squad squad = new nurgling.sessions.squad.Squad(this);
+    private final nurgling.sessions.commander.Commander commander = new nurgling.sessions.commander.Commander(this);
+
+    /** The RTS layer over the squad: the commander camera, theaters, alerts. */
+    public nurgling.sessions.commander.Commander commander() {
+        return commander;
+    }
+
+    /** "Log in to several": its groups and the run in progress. */
+    private final nurgling.sessions.multilogin.MultiLogin multiLogin = new nurgling.sessions.multilogin.MultiLogin();
+
+    public nurgling.sessions.multilogin.MultiLogin multiLogin() {
+        return multiLogin;
+    }
 
     /** The squad: which sessions are selected and what they were last told to do. */
     public nurgling.sessions.squad.Squad squad() {
@@ -181,6 +197,21 @@ public class SessionManager {
         // Notify listeners (SessionUIController will add tab bar)
         notifySessionAdded(ctx);
 
+        return ctx;
+    }
+
+    /**
+     * Add a session that was logged in in the background ({@link BackgroundLogin}). It never becomes
+     * the active session here, even when it is the only one: the window keeps showing whatever it
+     * shows (a login screen) until the session is switched to. The caller starts its headless loops.
+     */
+    public SessionContext addBackgroundSession(Session session, NUI ui) {
+        SessionContext ctx = new SessionContext(session, ui);
+        synchronized (sessionsLock) {
+            sessions.put(ctx.sessionId, ctx);
+            indexSessions();
+        }
+        notifySessionAdded(ctx);
         return ctx;
     }
 
@@ -343,6 +374,8 @@ public class SessionManager {
 
     private void switchToSessionInternal(SessionContext newActive, boolean keepCamera) {
         SessionContext oldActive = activeSession;
+        if (oldActive != newActive)
+            nurgling.sessions.commander.SwitchTrace.begin(oldActive, newActive);
 
         // Capture camera state from old session if sync is enabled
         pendingCameraState = null;
@@ -365,6 +398,10 @@ public class SessionManager {
         // If new session is headless, mark it for Bootstrap to pick up
         if (newActive.isHeadless()) {
             pendingSwitchTo = newActive;
+            /* With no session on screen there is nothing to detach, so nothing would start a
+             * Bootstrap to pick the switch up: wake the login screen that is waiting instead. */
+            if (oldActive == null || oldActive == newActive)
+                wakeLoginScreen();
         }
 
         // Demote old active to headless (this triggers Bootstrap via requestDetach)
@@ -377,6 +414,15 @@ public class SessionManager {
 
         // Notify listeners
         notifyActiveSessionChanged(oldActive, newActive);
+    }
+
+    /** If the window is showing a login screen, makes it pick up the pending switch. */
+    private void wakeLoginScreen() {
+        SessionUIController ctrl = SessionUIController.getInstance();
+        UILoop loop = (ctrl != null) ? ctrl.getLoop() : null;
+        UI cur = (loop != null) ? loop.ui : null;
+        if (cur != null && cur.rcvr instanceof Bootstrap)
+            ((Bootstrap) cur.rcvr).wakeForSwitch();
     }
 
     /**
@@ -468,6 +514,12 @@ public class SessionManager {
         SessionContext pending = pendingSwitchTo;
         pendingSwitchTo = null;
         return pending;
+    }
+
+    /** Put back a pending switch the direct path couldn't make, for the Bootstrap to pick up. */
+    public void restorePendingSwitchTo(SessionContext ctx) {
+        if (pendingSwitchTo == null)
+            pendingSwitchTo = ctx;
     }
 
     /**
@@ -564,6 +616,13 @@ public class SessionManager {
             nurgling.profiles.ConfigFactory.getConfig(g).getResourceTimersPath()));
     }
 
+    /** What inspecting localized resources taught this world. Every session on that world gets the same instance. */
+    public nurgling.localres.LocalResStore localResStore(String genus) {
+        String key = (genus == null || genus.isEmpty()) ? "" : genus;
+        return localResStores.computeIfAbsent(key, g -> new nurgling.localres.LocalResStore(
+            nurgling.profiles.ConfigFactory.getConfig(g).getLocalResPath()));
+    }
+
     /** Every world that has had a timer store opened this run; the sync service walks these. */
     public Collection<nurgling.timers.TimerStore> timerStores() {
         return timerStores.values();
@@ -579,6 +638,20 @@ public class SessionManager {
     /** Every world that has had a forage store opened this run; the sync service walks these. */
     public Collection<nurgling.forage.ForageStore> forageStores() {
         return forageStores.values();
+    }
+
+    /** The leveling plans of a world. Every session on that world gets the same instance. */
+    public nurgling.leveling.LevelPlans levelPlans(String genus) {
+        String key = (genus == null || genus.isEmpty()) ? "" : genus;
+        return levelPlans.computeIfAbsent(key, g -> new nurgling.leveling.LevelPlans(
+            nurgling.profiles.ConfigFactory.getConfig(g).getLevelPlansPath()));
+    }
+
+    /** The mine levels of a world's grids. Every session on that world gets the same instance. */
+    public nurgling.minelevel.MineLevelStore mineLevels(String genus) {
+        String key = (genus == null || genus.isEmpty()) ? "" : genus;
+        return mineLevels.computeIfAbsent(key, g -> new nurgling.minelevel.MineLevelStore(
+            nurgling.profiles.ConfigFactory.getConfig(g).getMineLevelsPath()));
     }
 
     /**

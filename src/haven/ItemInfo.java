@@ -462,6 +462,7 @@ public abstract class ItemInfo implements Comparable<ItemInfo> {
 		nurgling.iteminfo.NSpiceMarks spice = nurgling.iteminfo.NSpiceMarks.of(owner, ret);
 		if(spice != null)
 			ret.add(spice);
+		ret.add(new nurgling.iteminfo.NBestSeenInfo(owner));
 	}
 	Collections.sort(ret);
 	return(ret);

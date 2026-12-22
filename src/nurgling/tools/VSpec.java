@@ -1317,7 +1317,7 @@ public class VSpec {
 
     static {
         ArrayList<JSONObject> spices = new ArrayList<>();
-        spices.add(new JSONObject("{\"static\":\"gfx/invobjs/pepperdrupedried\",\"name\":\"Black Pepper\"}"));
+        spices.add(new JSONObject("{\"static\":\"gfx/invobjs/pepper\",\"name\":\"Black Pepper\"}"));
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/ambergris\",\"name\":\"Ambergris\"}"));
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/propolis\",\"name\":\"Propolis\"}"));
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/kvann\",\"name\":\"Kvann\"}"));
@@ -1329,6 +1329,8 @@ public class VSpec {
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/salvia\",\"name\":\"Sage\"}"));
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/thyme\",\"name\":\"Thyme\"}"));
         spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/dill\",\"name\":\"Dill\"}"));
+        spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/tansy\",\"name\":\"Tansy\"}"));
+        spices.add(new JSONObject("{\"static\":\"gfx/invobjs/herbs/bloodstern\",\"name\":\"Blood Stern\"}"));
         categories.put("Spices", spices);
 
         ArrayList<JSONObject> rootVegetables = new ArrayList<>();
@@ -3424,6 +3426,16 @@ public class VSpec {
     static {
         chest_state.put(NStyle.Container.FREE, 3);
         chest_state.put(NStyle.Container.FULL, 28);
+    }
+
+    // Large chest, per Hurricane's observed values: 1/2 = empty, 17/18 = full. Bits 1 and 2 aren't
+    // contents, and the fill meshes (4, 8, 16) show one at a time rather than stacking like the
+    // wooden chest's, so 16 on its own is full.
+    public static HashMap<NStyle.Container, Integer> largechest_state = new HashMap<>();
+
+    static {
+        largechest_state.put(NStyle.Container.FREE, 3);
+        largechest_state.put(NStyle.Container.FULL, 16);
     }
 
     public static HashMap<NStyle.Container, Integer> jotun_state = new HashMap<>();

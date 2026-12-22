@@ -13,6 +13,13 @@ import java.util.List;
 public class StorageItemDao {
 
     /**
+     * Rows of items a character carries: container is CHAR_TAG + the character's name, coordinates
+     * CHAR_TAG + where (e.g. "in Belt") + "|" + slot. They have no containers row, so every query that
+     * joins containers (search highlights, trails, fetching) leaves them out.
+     */
+    public static final String CHAR_TAG = "#char:";
+
+    /**
      * Storage item data class
      */
     public static class StorageItemData {
@@ -47,6 +54,24 @@ public class StorageItemDao {
 
         /** Stockpile items show no quality; they are stored without one and read back as 0. */
         public boolean hasQuality() { return quality > 0; }
+
+        /** A row of an item a character carries; it can be found but not fetched. */
+        public boolean isOnCharacter() {
+            return container != null && container.startsWith(CHAR_TAG);
+        }
+
+        /** The character carrying it, null for storage rows. */
+        public String getCharacter() {
+            return isOnCharacter() ? container.substring(CHAR_TAG.length()) : null;
+        }
+
+        /** Where on the character ("Inventory", "Equipped", "in Belt"...), null for storage rows. */
+        public String getWhere() {
+            if (!isOnCharacter() || coordinates == null || !coordinates.startsWith(CHAR_TAG))
+                return null;
+            int bar = coordinates.indexOf('|');
+            return coordinates.substring(CHAR_TAG.length(), bar >= 0 ? bar : coordinates.length());
+        }
 
         /** A barrel or cistern row: one row holding an amount (see BulkStorageWindowExtension). */
         public boolean isBulk() {
@@ -152,6 +177,45 @@ public class StorageItemDao {
             }
         }
         return items;
+    }
+
+    /** How many rows of one item name a container holds. */
+    public static class Kind {
+        public final String container;
+        public final String name;
+        public final int count;
+        public final double qualitySum;
+        /** Of those, pile rows of only the general kind the window showed (coordinates end in "?"). */
+        public final int general;
+
+        public Kind(String container, String name, int count, double qualitySum, int general) {
+            this.container = container;
+            this.name = name;
+            this.count = count;
+            this.qualitySum = qualitySum;
+            this.general = general;
+        }
+    }
+
+    /**
+     * Count the rows of each item name in each of the given containers. A container with no rows
+     * has no kinds in the result.
+     */
+    public List<Kind> loadKindsByContainers(DatabaseAdapter adapter, java.util.Collection<String> containers) throws SQLException {
+        List<Kind> kinds = new ArrayList<>();
+        if (containers.isEmpty())
+            return kinds;
+        String marks = String.join(", ", java.util.Collections.nCopies(containers.size(), "?"));
+        try (ResultSet rs = adapter.executeQuery("SELECT container, name, COUNT(*) AS n, SUM(quality) AS qs, " +
+                                                "SUM(CASE WHEN coordinates LIKE '%?' THEN 1 ELSE 0 END) AS g " +
+                                                "FROM storageitems WHERE container IN (" + marks + ") " +
+                                                "GROUP BY container, name", containers.toArray())) {
+            while (rs.next()) {
+                kinds.add(new Kind(rs.getString("container"), rs.getString("name"),
+                    rs.getInt("n"), rs.getDouble("qs"), rs.getInt("g")));
+            }
+        }
+        return kinds;
     }
 
     /**

@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
  * {@link ForkMigrationManager}. The properties that matter, and that these tests exist to hold:
  *
  * <ul>
- *   <li>{@code MAX(schema_version.version)} is <b>exactly 15</b> after everything runs, on every
+ *   <li>{@code MAX(schema_version.version)} is <b>exactly 17</b> after everything runs, on every
  *       lineage. That number is what a released client compares against its own
  *       {@link MigrationManager#CLIENT_MAX_SCHEMA_VERSION}, so moving it is what breaks old
  *       clients.</li>
@@ -106,15 +106,17 @@ class MigrationLineageTest {
     }
 
     /**
-     * A database in the SCHEMA SHAPE a released fork v1.0.9 client left it: positive version 15,
-     * {@code quest_shares}/{@code timers}/{@code stack_sizes} present, {@code forage_finds} absent
-     * (v1.0.9's migration 15 was the fork bridge, not upstream's forage table), and no fork ledger.
+     * A database in the SCHEMA SHAPE a released fork v1.0.9 client left it: {@code quest_shares}/
+     * {@code timers}/{@code stack_sizes} present, {@code forage_finds} absent (v1.0.9's migration 15
+     * was the fork bridge, not upstream's forage table), and no fork ledger.
      *
-     * <p>Built by running the current migrations and then removing what v1.0.9 would not have had -
-     * so its seed data is this merge's current static table, not a byte-for-byte reproduction of
-     * what an old fork build actually seeded. That distinction does not matter for what this
-     * fixture proves (the version gate and structural convergence); the stale-seed-row tests below
-     * cover old pre-correction seed data by overwriting specific rows explicitly.
+     * <p>Built by running the current migrations (which now reach positive version 17, not the
+     * historical 15 v1.0.9 actually stamped — migrations 16/17 are new upstream work unrelated to
+     * the old version-15 collision this fixture exists to reproduce) and then removing what v1.0.9
+     * would not have had, so its seed data is this merge's current static table, not a byte-for-byte
+     * reproduction of what an old fork build actually seeded. That distinction does not matter for
+     * what this fixture proves (the version gate and structural convergence); the stale-seed-row
+     * tests below cover old pre-correction seed data by overwriting specific rows explicitly.
      */
     private static Connection forkV109Lineage(Path dir, String name) throws SQLException {
         Connection conn = open(dir, name);
@@ -125,8 +127,9 @@ class MigrationLineageTest {
     }
 
     /**
-     * A database in the state a released upstream client left it: positive version 15,
-     * {@code forage_finds} present, {@code stack_sizes} absent, no fork ledger.
+     * A database in the state a released upstream client left it (pre-16/17): {@code forage_finds}
+     * present, {@code stack_sizes} absent, no fork ledger. Built from the current full migration
+     * chain, so {@code version(conn)} reads 17 here, not the historical 15.
      */
     private static Connection upstreamLineage(Path dir, String name) throws SQLException {
         Connection conn = open(dir, name);
@@ -143,6 +146,8 @@ class MigrationLineageTest {
         exec(conn, "DROP TABLE quest_shares");
         exec(conn, "DROP TABLE timers");
         exec(conn, "DROP TABLE forage_finds");
+        exec(conn, "DROP TABLE item_records");
+        exec(conn, "DROP TABLE station_qualities");
         exec(conn, "DROP TABLE " + ForkMigrationManager.LEDGER_TABLE);
         exec(conn, "DELETE FROM schema_version WHERE version > 13");
         return conn;
@@ -152,15 +157,16 @@ class MigrationLineageTest {
 
     /**
      * The transitional case, and the whole reason the fork bridge still exists. A v1.0.9 database
-     * already reads positive version 15, so {@link MigrationManager#runMigrations()} will never run
-     * upstream's migration 15 on it again - {@code forage_finds} would stay missing forever. The
+     * already reads positive version 17 (this fixture's build already ran every migration), so
+     * {@link MigrationManager#runMigrations()} will never run upstream's migration 15 on it again -
+     * {@code forage_finds} would stay missing forever, even though 16/17 are unaffected. The
      * fork's convergence migration is what creates it, and it does so without moving the positive
      * version.
      */
     @Test
     void lineageA_releasedForkV109GainsForageFindsAndKeepsStackSizes(@TempDir Path dir) throws Exception {
         try (Connection conn = forkV109Lineage(dir, "a.db")) {
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(tableExists(conn, "stack_sizes"));
             assertTrue(tableExists(conn, "quest_shares"));
             assertTrue(tableExists(conn, "timers"));
@@ -171,7 +177,7 @@ class MigrationLineageTest {
             // Upstream's own pass can do nothing here - it is already at its own maximum.
             assertTrue(upstreamMigrate(conn).isEmpty());
             assertFalse(tableExists(conn, "forage_finds"),
-                "upstream's migration 15 cannot run on a database already stamped 15");
+                "upstream's migration 15 cannot run on a database already stamped 17");
 
             assertTrue(forkMigrate(conn).isEmpty());
 
@@ -179,7 +185,7 @@ class MigrationLineageTest {
             assertTrue(tableExists(conn, "stack_sizes"), "stack_sizes must be preserved");
             assertTrue(count(conn, "SELECT COUNT(*) FROM stack_sizes") >= seededBefore,
                 "reconciliation must not delete seed rows");
-            assertEquals(15, version(conn), "the positive schema version must not move");
+            assertEquals(17, version(conn), "the positive schema version must not move");
             assertTrue(forkApplied(conn, ForkMigrationManager.MIGRATION_STACK_SIZES_BRIDGE));
         }
     }
@@ -189,7 +195,7 @@ class MigrationLineageTest {
     @Test
     void lineageB_upstreamDatabaseGainsStackSizesAndKeepsForage(@TempDir Path dir) throws Exception {
         try (Connection conn = upstreamLineage(dir, "b.db")) {
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(tableExists(conn, "quest_shares"));
             assertTrue(tableExists(conn, "timers"));
             assertTrue(tableExists(conn, "forage_finds"));
@@ -207,7 +213,7 @@ class MigrationLineageTest {
             assertTrue(tableExists(conn, "timers"));
             assertEquals(1, count(conn, "SELECT COUNT(*) FROM forage_finds WHERE id = 'keepme'"),
                 "existing forage data must be preserved");
-            assertEquals(15, version(conn), "the positive schema version must not move");
+            assertEquals(17, version(conn), "the positive schema version must not move");
         }
     }
 
@@ -218,7 +224,7 @@ class MigrationLineageTest {
         try (Connection conn = open(dir, "c.db")) {
             migrate(conn);
 
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(tableExists(conn, "quest_shares"));
             assertTrue(tableExists(conn, "timers"));
             assertTrue(tableExists(conn, "forage_finds"));
@@ -227,8 +233,8 @@ class MigrationLineageTest {
             /* One row per applied upstream version, and nothing else. A fork migration leaking into
              * this table is exactly the regression this architecture exists to prevent, so count the
              * rows rather than only checking the maximum. */
-            assertEquals(15, count(conn, "SELECT COUNT(DISTINCT version) FROM schema_version"));
-            assertEquals(15, count(conn, "SELECT COUNT(*) FROM schema_version"));
+            assertEquals(17, count(conn, "SELECT COUNT(DISTINCT version) FROM schema_version"));
+            assertEquals(17, count(conn, "SELECT COUNT(*) FROM schema_version"));
             assertEquals(0, count(conn, "SELECT COUNT(*) FROM schema_version WHERE version < 1"),
                 "no fork migration may write a row into schema_version");
             // One ledger row per fork migration: 0001 bridge + 0002 reconcile.
@@ -249,6 +255,8 @@ class MigrationLineageTest {
             assertFalse(tableExists(conn, "quest_shares"));
             assertFalse(tableExists(conn, "timers"));
             assertFalse(tableExists(conn, "forage_finds"));
+            assertFalse(tableExists(conn, "item_records"));
+            assertFalse(tableExists(conn, "station_qualities"));
             // Player data that must survive the repair untouched.
             exec(conn, "UPDATE stack_sizes SET max_stack = 42, provenance = 'manual', version = 3 "
                 + "WHERE name = 'Branch'");
@@ -256,10 +264,12 @@ class MigrationLineageTest {
             assertTrue(upstreamMigrate(conn).isEmpty());
             assertTrue(forkMigrate(conn).isEmpty());
 
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(tableExists(conn, "quest_shares"));
             assertTrue(tableExists(conn, "timers"));
             assertTrue(tableExists(conn, "forage_finds"));
+            assertTrue(tableExists(conn, "item_records"));
+            assertTrue(tableExists(conn, "station_qualities"));
             assertTrue(tableExists(conn, "stack_sizes"));
             assertEquals(42, count(conn, "SELECT max_stack FROM stack_sizes WHERE name = 'Branch'"),
                 "a manual row must survive lineage repair");
@@ -279,7 +289,7 @@ class MigrationLineageTest {
 
             migrate(conn);
 
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertEquals(rows, count(conn, "SELECT COUNT(*) FROM stack_sizes"));
             assertEquals(versionRows, count(conn, "SELECT COUNT(*) FROM schema_version"));
             assertEquals(ledgerRows, count(conn, "SELECT COUNT(*) FROM "
@@ -304,7 +314,7 @@ class MigrationLineageTest {
     @Test
     void lineageE_forkFailureRecordsNothingAndRetriesCleanly(@TempDir Path dir) throws Exception {
         try (Connection conn = forkV109Lineage(dir, "e.db")) {
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             int seedRows = count(conn, "SELECT COUNT(*) FROM stack_sizes");
 
             exec(conn, "ALTER TABLE stack_sizes RENAME COLUMN max_stack TO max_stack_broken");
@@ -325,7 +335,7 @@ class MigrationLineageTest {
             // Existing data untouched, and upstream's version untouched.
             assertTrue(tableExists(conn, "stack_sizes"));
             assertEquals(seedRows, count(conn, "SELECT COUNT(*) FROM stack_sizes"));
-            assertEquals(15, version(conn), "a failed fork migration must not move the schema version");
+            assertEquals(17, version(conn), "a failed fork migration must not move the schema version");
 
             // Correct the failure condition; the next start must retry and succeed.
             exec(conn, "ALTER TABLE stack_sizes RENAME COLUMN max_stack_broken TO max_stack");
@@ -336,24 +346,25 @@ class MigrationLineageTest {
             assertTrue(forkApplied(conn, ForkMigrationManager.MIGRATION_STACK_SIZES_BRIDGE));
             assertTrue(tableExists(conn, "forage_finds"));
             assertTrue(tableExists(conn, "stack_sizes"));
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
         }
     }
 
     // ---------------- cross-client compatibility ----------------
 
     /**
-     * A released v1.0.9 client (whose {@code CLIENT_MAX_SCHEMA_VERSION} is also 15) must be able to
-     * keep using a database this merge has migrated. That hangs on exactly one number:
-     * {@link MigrationManager#runMigrations()} throws {@link MigrationManager.SchemaTooNewException}
-     * when the recorded version exceeds the client's maximum, and the fork ledger is what keeps the
-     * recorded version at 15 instead of 16.
+     * A client whose {@code CLIENT_MAX_SCHEMA_VERSION} matches what this database was migrated with
+     * must be able to keep using it without throwing or dropping anything on a second connect. That
+     * hangs on exactly one number: {@link MigrationManager#runMigrations()} throws
+     * {@link MigrationManager.SchemaTooNewException} when the recorded version exceeds the client's
+     * maximum, and the fork ledger is what keeps the recorded version out of the fork's own
+     * namespace entirely (see {@link ForkMigrationManager}).
      */
     @Test
-    void postMergeDatabaseIsStillAcceptedByAMax15Client(@TempDir Path dir) throws Exception {
+    void postMergeDatabaseIsStillAcceptedByAMax17Client(@TempDir Path dir) throws Exception {
         try (Connection conn = open(dir, "compat.db")) {
             migrate(conn);
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(version(conn) <= MigrationManager.CLIENT_MAX_SCHEMA_VERSION,
                 "a client whose maximum is " + MigrationManager.CLIENT_MAX_SCHEMA_VERSION
                     + " would refuse version " + version(conn));
@@ -365,7 +376,7 @@ class MigrationLineageTest {
                 assertDoesNotThrow(() -> upstreamMigrate(conn),
                     "an older client must not refuse this database");
             assertTrue(asOldClient.isEmpty(), "unexpected skipped migrations: " + asOldClient);
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
             assertTrue(tableExists(conn, "stack_sizes"), "an older client must not drop fork tables");
             assertTrue(tableExists(conn, ForkMigrationManager.LEDGER_TABLE),
                 "an older client must not drop the fork ledger");
@@ -388,7 +399,7 @@ class MigrationLineageTest {
             assertEquals(before, count(conn, "SELECT COUNT(*) FROM schema_version"),
                 "a fork migration added a row to the upstream-owned table");
             assertEquals(maxBefore, version(conn), "a fork migration moved the positive version");
-            assertEquals(15, maxBefore);
+            assertEquals(17, maxBefore);
             // And the fork's own ledger is keyed by a descriptive string, not an integer.
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT id FROM "
@@ -432,7 +443,7 @@ class MigrationLineageTest {
             exec(conn, "UPDATE stack_sizes SET last_touched_by = 'someone' WHERE name = 'Reeds'");
 
             assertTrue(forkMigrate(conn).isEmpty());
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
 
             // Stale seed row corrected, and its version bumped so other clients' delta poll sees it.
             assertEquals(4, count(conn, "SELECT max_stack FROM stack_sizes WHERE name = 'Reeds'"));
@@ -540,7 +551,7 @@ class MigrationLineageTest {
             assertEquals(5, count(conn, "SELECT version FROM stack_sizes WHERE name = 'Cave Louse Leg'"));
             assertEquals(5, count(conn, "SELECT max_stack FROM stack_sizes WHERE name = 'Mammoth Meat'"));
             assertEquals(4, count(conn, "SELECT version FROM stack_sizes WHERE name = 'Mammoth Meat'"));
-            assertEquals(15, version(conn));
+            assertEquals(17, version(conn));
 
             // Applied once: a second start changes nothing.
             int ledgerRows = count(conn, "SELECT COUNT(*) FROM " + ForkMigrationManager.LEDGER_TABLE);
@@ -557,9 +568,11 @@ class MigrationLineageTest {
      */
     @Test
     void clientMaxSchemaVersionMatchesHighestUpstreamMigration() {
-        assertEquals(15, MigrationManager.CLIENT_MAX_SCHEMA_VERSION);
+        assertEquals(17, MigrationManager.CLIENT_MAX_SCHEMA_VERSION);
         assertEquals(13, MigrationManager.MIGRATION_QUEST_SHARES);
         assertEquals(14, MigrationManager.MIGRATION_TIMERS);
         assertEquals(15, MigrationManager.MIGRATION_FORAGE_FINDS);
+        assertEquals(16, MigrationManager.MIGRATION_ITEM_RECORDS);
+        assertEquals(17, MigrationManager.MIGRATION_STATION_QUALITIES);
     }
 }

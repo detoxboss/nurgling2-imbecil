@@ -3,10 +3,12 @@ package nurgling;
 import haven.*;
 import haven.res.lib.itemtex.*;
 import haven.res.ui.stackinv.ItemStack;
+import nurgling.i18n.L10n;
 import nurgling.iteminfo.NSearchable;
 import nurgling.styles.TooltipStyle;
 import nurgling.tools.DisposableSlot;
 import nurgling.tools.ItemDurability;
+import nurgling.tools.KeptItems;
 import nurgling.tools.NSearchItem;
 import nurgling.tools.TooltipRebuildGate;
 import nurgling.widgets.DropContainer;
@@ -122,6 +124,9 @@ public class NWItem extends WItem
     // The cached tooltip; the slot frees a texture as soon as it is replaced or dropped
     private final DisposableSlot<PaddedTip> nlongtipSlot = new DisposableSlot<>();
     private final TooltipRebuildGate nlongtipGate = new TooltipRebuildGate();
+    // The gate's own observe() only tracks Shift and the info list; kept-ness is tracked here
+    // and invalidates the gate explicitly when it changes.
+    private boolean nlastKept = false;
 
     @Override
     public Object tooltip(Coord c, Widget prev) {
@@ -131,11 +136,18 @@ public class NWItem extends WItem
         // A changed Shift state or a replaced info list drops the cached tooltip (the gate tracks both);
         // otherwise it is rebuilt only when the item asks for it, at most twice a second.
         nlongtipGate.observe(ui.modshift, info);
+        boolean kept = ((NGItem) item).kept;
+        if (kept != nlastKept) {
+            nlongtipGate.invalidate();
+            nlastKept = kept;
+        }
         if (!nlongtipGate.present())
             nlongtipSlot.clear();
         double now = Utils.rtime();
         if (nlongtipGate.shouldRebuild(nlongtipSlot.get() == null || ((NGItem) item).needlongtip(), now)) {
             BufferedImage img = NTooltip.build(info);
+            if (img != null && kept)
+                img = ItemInfo.catimgs(UI.scale(4), img, Text.render(L10n.get("item.kept.tip"), KEPT_COLOR).img);
             if (img != null) {
                 nlongtipSlot.replace(new PaddedTip(info, img));
                 ((NGItem) item).consumedLongtip();
@@ -145,10 +157,87 @@ public class NWItem extends WItem
         return nlongtipSlot.get();
     }
 
+    /** What this item is for the arrow count, decided once its resource has loaded. */
+    private enum AmmoKind { UNKNOWN, NONE, BOW, QUIVER }
+    private AmmoKind ammoKind = AmmoKind.UNKNOWN;
+    private int ammoShown = -1;
+    private Tex ammoTex = null;
+
+    /**
+     * Arrows to show on this item: an equipped bow shows all the character carries, a quiver
+     * what it holds; -1 for anything else. Read in draw, which the quick-equip bar also calls.
+     */
+    private int ammo()
+    {
+        if (ammoKind == AmmoKind.UNKNOWN) {
+            String res = nurgling.equipment.AmmoCounter.resname(item);
+            if (res == null)
+                return -1;
+            ammoKind = nurgling.equipment.AmmoCounter.isBow(res) ? AmmoKind.BOW
+                    : nurgling.equipment.AmmoCounter.isQuiver(res) ? AmmoKind.QUIVER : AmmoKind.NONE;
+        }
+        switch (ammoKind) {
+            case BOW:
+                if (!(parent instanceof nurgling.widgets.NEquipory) || ui == null || ui.gui == null || ui.gui.ammo == null)
+                    return -1;
+                return ui.gui.ammo.count();
+            case QUIVER:
+                return nurgling.equipment.AmmoCounter.arrowsIn(item);
+            default:
+                return -1;
+        }
+    }
+
+    private static final Color KEPT_COLOR = new Color(201, 162, 39);
+    private static Tex keptLock = null;
+
+    private static Tex keptLock()
+    {
+        if (keptLock == null) {
+            int s = UI.scale(12);
+            keptLock = new TexI(PUtils.convolvedown(Resource.loadsimg("nurgling/hud/buttons/lock/u"), Coord.of(s, s), CharWnd.iconfilter));
+        }
+        return keptLock;
+    }
+
+    /** A kept item: a gold frame (four clipped edges, see GOut.rect) and a small lock in the corner. */
+    private void drawKept(GOut g)
+    {
+        int t = Math.max(1, UI.scale(1));
+        g.chcolor(KEPT_COLOR);
+        g.frect(Coord.z, Coord.of(sz.x, t));
+        g.frect(Coord.of(0, sz.y - t), Coord.of(sz.x, t));
+        g.frect(Coord.z, Coord.of(t, sz.y));
+        g.frect(Coord.of(sz.x - t, 0), Coord.of(t, sz.y));
+        g.chcolor();
+        g.image(keptLock(), Coord.of(t, t));
+    }
+
+    @Override
+    public void draw(GOut g)
+    {
+        super.draw(g);
+        if (((NGItem) item).kept)
+            drawKept(g);
+        int n = ammo();
+        if (n != ammoShown) {
+            if (ammoTex != null)
+                ammoTex.dispose();
+            ammoTex = (n < 0) ? null : nurgling.equipment.AmmoCounter.render(n);
+            ammoShown = n;
+        }
+        if (ammoTex != null)
+            g.aimage(ammoTex, Coord.z, 0, 0);
+    }
+
     @Override
     public void destroy()
     {
         nlongtipSlot.clear();
+        if (ammoTex != null) {
+            ammoTex.dispose();
+            ammoTex = null;
+        }
         super.destroy();
     }
 
@@ -190,6 +279,7 @@ public class NWItem extends WItem
     private void autoDrop()
     {
         NGItem ngitem = (NGItem) item;
+        if (ngitem.kept) return;                     // the player marked it to keep
         String name = ngitem.name();
         if (name == null) return;
         HashMap<String, Integer> props = DropContainer.getDropProps();
@@ -202,6 +292,19 @@ public class NWItem extends WItem
         // is exactly what "drop all of these" means) and items whose quality
         // never resolves. No quality is needed, so nothing can stall here.
         if (threshold == DropContainer.ALWAYS) {
+            // A stack holding a kept item: drop the others one by one instead of the whole stack
+            if (KeptItems.keptInStack(ngitem) > 0) {
+                for (GItem gi : new ArrayList<>(((ItemStack) ngitem.contents).order)) {
+                    if (!(gi instanceof NGItem)) continue;
+                    NGItem child = (NGItem) gi;
+                    if (child.kept || child.autodropRequested) continue;
+                    if (!autodropAllowed()) return;
+                    child.autodropRequested = true;
+                    gi.wdgmsg("drop", Coord.z, 1);
+                    return;
+                }
+                return;
+            }
             if (ngitem.autodropRequested) return;
             if (!autodropAllowed()) return;
             ngitem.autodropRequested = true;
@@ -234,6 +337,7 @@ public class NWItem extends WItem
                 if (q == null) continue;             // quality not loaded yet -> re-check next tick
                 if (q >= threshold) continue;        // keep items at/above the threshold
                 if (child.autodropRequested) continue; // already asked to drop -> no duplicate messages
+                if (child.kept) continue;            // the player marked it to keep
                 if (!autodropAllowed()) return;      // throttled -> drop it on a later tick
                 child.autodropRequested = true;
                 // Drop exactly this one item to the ground -- the same hand-free
@@ -343,6 +447,11 @@ public class NWItem extends WItem
     @Override
     public boolean mousedown(MouseDownEvent ev)
     {
+        // Alt+middle-click in the main inventory: mark the item to keep, or release it
+        if (ev.b == 2 && ui.modmeta && !ui.modshift && !ui.modctrl && ui.gui instanceof NGameUI) {
+            if (((NGameUI) ui.gui).keptItems.toggle((NGItem) item))
+                return true;
+        }
         // Alt+Shift+Click: transfer all same items sorted by quality
         // Right-click (button 3): ascending order (lowest quality first)
         // Left-click (button 1): descending order (highest quality first)

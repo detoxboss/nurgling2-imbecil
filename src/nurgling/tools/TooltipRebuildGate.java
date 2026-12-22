@@ -46,4 +46,10 @@ public final class TooltipRebuildGate {
     public boolean present() {
         return present;
     }
+
+    /** Force the next {@link #shouldRebuild} to return true, e.g. when a caller-tracked signal
+     *  {@link #observe} does not itself cover (kept-item state, and the like) has changed. */
+    public void invalidate() {
+        present = false;
+    }
 }

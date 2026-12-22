@@ -17,8 +17,45 @@ import java.util.Collection;
  */
 public class NRemoteUI extends RemoteUI {
 
+    /** True for a session logged in in the background: it is registered without becoming active and never draws. */
+    private final boolean background;
+
     public NRemoteUI(Session sess) {
+        this(sess, false);
+    }
+
+    public NRemoteUI(Session sess, boolean background) {
         super(sess);
+        this.background = background;
+    }
+
+    /**
+     * Starts a background session's UI ({@code ui} was built with this runner, off the window's
+     * loop): server messages go to it on a background thread and its game logic ticks headless,
+     * exactly as for a session that was switched away from. Switching to it later works the same way too.
+     */
+    public SessionContext startBackground(NUI ui) {
+        SessionContext ctx = SessionManager.getInstance().findBySession(sess);
+        if (ctx == null)
+            throw new IllegalStateException("background session was not registered");
+        ui.setreceiver(this);
+        sendua(ui);
+        ctx.startHeadless();
+        spawnBackgroundMessageLoop(ui, ctx);
+        return ctx;
+    }
+
+    /** Installs the session lifecycle listener and the tab bar controller on the window's loop, once.
+     *  Synchronized: background logins call it from several threads at once. */
+    public static synchronized void ensureLoopHooks(UILoop loop) {
+        if (loop == null)
+            return;
+        if (loop.getUILifecycleListener() == null) {
+            loop.setUILifecycleListener(new NUILifecycleListener());
+        }
+        if (SessionUIController.getInstance() == null) {
+            SessionUIController.initialize(loop);
+        }
     }
 
     /**
@@ -33,6 +70,15 @@ public class NRemoteUI extends RemoteUI {
 
             // Check if this session already exists (e.g., reconnecting after switch)
             SessionContext existing = sm.findBySession(sess);
+
+            if (background) {
+                String username = (sess != null && sess.user != null) ? sess.user.name : null;
+                SessionContext duplicate = (username != null) ? sm.findByUsername(username) : null;
+                if (duplicate != null)
+                    sm.removeSessionSilently(duplicate.sessionId);
+                sm.addBackgroundSession(sess, nui);
+                return;
+            }
 
             if (existing != null) {
                 // Session already exists (e.g., promoting from headless) - update UI reference
@@ -57,24 +103,18 @@ public class NRemoteUI extends RemoteUI {
 
                 // Register the new session and make it active
                 sm.addSessionAsActive(sess, nui);
+
+                /* A fresh login's UI is empty and draws nothing until the server's first widgets
+                 * arrive. Show the character screen's backdrop from its very first frame - this
+                 * runs while the UI is being built, before it replaces the login screen - so the
+                 * login art changes straight to the character art instead of blinking black. */
+                nurgling.widgets.charsel.CharselBridge.show(nui);
             }
 
-            // Register lifecycle listener with the UI loop if not already done
-            UILoop loop = ui.getLoop();
-            if (loop != null) {
-                if (loop.getUILifecycleListener() == null) {
-                    loop.setUILifecycleListener(new NUILifecycleListener());
-                }
-
-                // Initialize SessionUIController if needed
-                SessionUIController ctrl = SessionUIController.getInstance();
-                if (ctrl == null) {
-                    SessionUIController.initialize(loop);
-                }
-
-                // Note: attachToUI() is called by NUILifecycleListener.afterNewUI()
-                // to avoid blocking during character selection initialization
-            }
+            // Register lifecycle listener and tab bar controller with the UI loop if not already done.
+            // Note: attachToUI() is called by NUILifecycleListener.afterNewUI()
+            // to avoid blocking during character selection initialization
+            ensureLoopHooks(ui.getLoop());
         }
     }
 
@@ -90,6 +130,7 @@ public class NRemoteUI extends RemoteUI {
     @Override
     protected UI.Runner handleCustomMessage(PMessage msg, UI ui) {
         if (msg instanceof DetachMessage) {
+            nurgling.sessions.commander.SwitchTrace.mark("detached");
             SessionManager sm = SessionManager.getInstance();
             SessionContext ctx = sm.findByUI(ui);
 
@@ -98,11 +139,42 @@ public class NRemoteUI extends RemoteUI {
                 spawnBackgroundMessageLoop(ui, ctx);
             }
 
+            /* Switching to another session that is in the game: hand this message loop straight to it. Going
+             * through a Bootstrap would first put an empty login screen on the window (the blink of a switch). */
+            SessionContext to = sm.consumePendingSwitchTo();
+            if (to != null) {
+                UI.Runner fast = switchDirect(to, ui);
+                if (fast != null)
+                    return fast;
+                sm.restorePendingSwitchTo(to);
+            }
+
             // Return a new Bootstrap to show login screen
             return new NBootstrap();
         }
 
         return null; // Continue normal processing
+    }
+
+    /**
+     * Takes over {@code to} (headless, in the game) from this message loop: promotes it, waits for its background
+     * message loop to let go of the session, and returns the runner that carries on with its messages. The window's
+     * loop then reuses its game UI as it is ({@link NUILifecycleListener#beforeNewUI}). Null when it can't be done
+     * this way (not in the game yet), and the switch takes the Bootstrap path instead.
+     */
+    private UI.Runner switchDirect(SessionContext to, UI from) {
+        if (to.session == null || to.ui == null || to.ui.gui == null || !to.isHeadless() || !to.isConnected())
+            return null;
+        to.promoteToVisual(from.getenv());
+        nurgling.sessions.commander.SwitchTrace.mark("promoted");
+        try {
+            to.awaitBackgroundLoop(1000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        nurgling.sessions.commander.SwitchTrace.mark("loop-free");
+        SessionManager.getInstance().applyPendingCameraState(to);
+        return new NRemoteUI(to.session);
     }
 
     /**
@@ -138,6 +210,10 @@ public class NRemoteUI extends RemoteUI {
     private void spawnBackgroundMessageLoop(UI ui, SessionContext ctx) {
         Thread bgThread = new Thread(() -> {
             boolean promotedToVisual = false;
+            /* Widgets built here (a background login's whole charsel and game UI) must see this
+             * session as "the" UI, not the one on screen. */
+            if (ui instanceof NUI)
+                ThreadLocalUI.set((NUI) ui);
 
             try {
                 while (ctx.isConnected() && ctx.isHeadless()) {
@@ -159,6 +235,7 @@ public class NRemoteUI extends RemoteUI {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
+                ThreadLocalUI.clear();
                 if (!promotedToVisual) {
                     // Session ended without promotion - clean up
                     SessionManager.getInstance().removeSession(ctx.sessionId);
@@ -168,6 +245,7 @@ public class NRemoteUI extends RemoteUI {
         }, "RemoteUI-Background-" + ctx.sessionId);
 
         bgThread.setDaemon(true);
+        ctx.bgLoop = bgThread;
         bgThread.start();
     }
 

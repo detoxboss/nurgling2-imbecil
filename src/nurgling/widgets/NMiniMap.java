@@ -6,6 +6,8 @@ import nurgling.*;
 import nurgling.overlays.map.MinimapChunkNavRenderer;
 import nurgling.overlays.map.MinimapClaimRenderer;
 import nurgling.overlays.map.MinimapDiscoveryRenderer;
+import nurgling.overlays.map.MinimapQuestGiverRenderer;
+import nurgling.widgets.quest.GiverState;
 import nurgling.overlays.map.MinimapExploredAreaRenderer;
 import nurgling.tools.ExploredArea;
 import nurgling.i18n.L10n;
@@ -26,6 +28,11 @@ NMiniMap extends MiniMap {
     public static final Color VIEW_BG_COLOR = new Color(255, 255, 255, 60);
     public static final Color VIEW_BORDER_COLOR = new Color(0, 0, 0, 128);
     public final ExploredArea exploredArea = new ExploredArea(this);
+    /** The mine level badge at the top centre; drawn when {@link #levelSource} gives a status. */
+    public final nurgling.minelevel.MineLevelBadge levelBadge = new nurgling.minelevel.MineLevelBadge();
+    public java.util.function.Supplier<nurgling.minelevel.MineLevelTracker.Status> levelSource = null;
+    /** Another level drawn over this map; set on the big map only. */
+    public LevelOverlay levelOverlay = null;
     private final MinimapExploredAreaRenderer exploredRenderer = new MinimapExploredAreaRenderer();
 
     private String currentTerrainName = null;
@@ -275,12 +282,31 @@ NMiniMap extends MiniMap {
     }
 
     @Override
+    public void draw(GOut g) {
+        super.draw(g);
+        nurgling.minelevel.MineLevelTracker.Status s = null;
+        if((levelSource != null) && Boolean.TRUE.equals(NConfig.get(NConfig.Key.showMineLevel)))
+            s = levelSource.get();
+        levelBadge.draw(g, levelBadgeAnchor(), s);
+    }
+
+    /**
+     * Where the mine level badge goes: its right edge (x) and its vertical middle (y). The top right
+     * corner, clear of the hovered tile's terrain name at the top centre.
+     */
+    protected Coord levelBadgeAnchor() {
+        return(Coord.of(sz.x - UI.scale(4), UI.scale(13)));
+    }
+
+    @Override
     public void drawparts(GOut g) {
         if(NUtils.getGameUI()==null)
             return;
         try(nurgling.diagnostics.MovementTrace.Stage stage = nurgling.diagnostics.MovementTrace.stage(ui, "minimap-map")) {
             drawmap(g);
         }
+        if(levelOverlay != null)
+            levelOverlay.drawMap(g);
         
         // Draw tile highlight overlay
         drawTileHighlightOverlay(g);
@@ -305,6 +331,13 @@ NMiniMap extends MiniMap {
         // Show view box when zoomed in (scale >= 0.5)
         if(playerSegment && currentScale >= 0.5f && (Boolean)NConfig.get(NConfig.Key.showView)) {drawview(g);}
         drawmarkers(g);
+        if(levelOverlay != null)
+            levelOverlay.drawMarks(g);
+        if(levelToolHost) {
+            NGameUI lgui = getparent(NGameUI.class);
+            if((lgui != null) && (lgui.levelPlanWindow != null))
+                lgui.levelPlanWindow.drawTool(this, g);
+        }
         // Show icons on all zoom levels with high detail (data level 0 or 1)
         int dataLevel = getDataLevel();
         if(dataLevel <= 1)
@@ -327,6 +360,9 @@ NMiniMap extends MiniMap {
         drawLayers(g);           // Plugin layers (see addLayer)
         drawMarkerLine(g);       // Draw line to selected marker
         drawPings(g);            // Draw chat map pings on top of everything else
+        // Squad / Commander: the characters and the camera's view (as the base minimap draws them)
+        if((sessloc != null) && (dloc != null) && (dloc.seg.id == sessloc.seg.id))
+            nurgling.sessions.squad.SquadView.drawMinimap(this, g);
     }
 
     /**
@@ -1570,6 +1606,25 @@ NMiniMap extends MiniMap {
         return getDataLevel();
     }
     
+    /**
+     * Pixels per tile for relief grids at the finest level: up close a tile spans several
+     * screen pixels, so tile boundaries can be thin lines. Never more than a tile's screen
+     * size, so texture memory follows the screen area, not the number of grids.
+     */
+    /** Set on the big map window's view: the leveling planner's tools draw there. */
+    public boolean levelToolHost = false;
+
+    /** This world's leveling plans, or null outside a game. */
+    public nurgling.leveling.LevelPlans levelPlans() {
+        NGameUI gui = getparent(NGameUI.class);
+        return((gui == null) ? null : gui.levelPlans);
+    }
+
+    public int reliefScale() {
+        float px = UI.scale(1f) * currentScale;
+        return (px >= 4) ? 4 : (px >= 2) ? 2 : 1;
+    }
+
     private float getScaleFactor() {
         // Calculate how much to scale the current data level
         int dataLevel = getDataLevel();
@@ -1727,7 +1782,7 @@ NMiniMap extends MiniMap {
                 if(currentLevelCache != null && currentLevelCache.display != null) {
                     for(Coord c : dgext) {
                         if(currentLevelCache.display[dgext.ri(c)] == null) {
-                            currentLevelCache.display[dgext.ri(c)] = new DisplayGrid(this, dloc.seg, c, dataLevel, dloc.seg.grid(dataLevel, c.mul(1 << dataLevel)));
+                            currentLevelCache.display[dgext.ri(c)] = new ReliefGrid(this, dloc.seg, c, dataLevel, dloc.seg.grid(dataLevel, c.mul(1 << dataLevel)));
                         }
                     }
                     display = currentLevelCache.display;
@@ -1751,7 +1806,7 @@ NMiniMap extends MiniMap {
                     int loaded = 0;
                     for(Coord c : nextArea) {
                         if(loaded++ > 4) break; // Don't load too many at once to avoid lag
-                        nextDisplay[nextArea.ri(c)] = new DisplayGrid(this, dloc.seg, c, nextLevel, dloc.seg.grid(nextLevel, c.mul(1 << nextLevel)));
+                        nextDisplay[nextArea.ri(c)] = new ReliefGrid(this, dloc.seg, c, nextLevel, dloc.seg.grid(nextLevel, c.mul(1 << nextLevel)));
                     }
                     nextLevelCache = new LevelCache(nextDisplay, nextArea, nextLevel);
                 }
@@ -1774,7 +1829,7 @@ NMiniMap extends MiniMap {
                     int loaded = 0;
                     for(Coord c : prevArea) {
                         if(loaded++ > 4) break; // Don't load too many at once
-                        prevDisplay[prevArea.ri(c)] = new DisplayGrid(this, dloc.seg, c, prevLevel, dloc.seg.grid(prevLevel, c.mul(1 << prevLevel)));
+                        prevDisplay[prevArea.ri(c)] = new ReliefGrid(this, dloc.seg, c, prevLevel, dloc.seg.grid(prevLevel, c.mul(1 << prevLevel)));
                     }
                     previousLevelCache = new LevelCache(prevDisplay, prevArea, prevLevel);
                 }
@@ -1954,7 +2009,11 @@ NMiniMap extends MiniMap {
             LabeledMarkClusters.Cluster cluster = hits.get(i);
             long best = Math.round(cluster.best().quality);
             String line;
-            if(cluster.marks.size() == 1) {
+            if(cluster.best().kind == nurgling.conf.ProspectKind.GLIMMER) {
+                line = L10n.get("maptools.glimmer_tip");
+                if(cluster.marks.size() > 1)
+                    line += " ×" + cluster.marks.size();
+            } else if(cluster.marks.size() == 1) {
                 line = String.format("%s q%d", cluster.type, best);
             } else {
                 line = String.format("%s ×%d · q%d–q%d", cluster.type, cluster.marks.size(),
@@ -2020,7 +2079,7 @@ NMiniMap extends MiniMap {
             }
         };
         menu.shiftMode = true;
-        ui.root.add(menu, ui.mc);
+        popupHost().add(menu, ui.mc.sub(popupHost().rootpos()));
     }
 
     /* ---------------- Forage finds ---------------- */
@@ -2252,7 +2311,13 @@ NMiniMap extends MiniMap {
             }
         };
         menu.shiftMode = true;
-        ui.root.add(menu, ui.mc);
+        popupHost().add(menu, ui.mc.sub(popupHost().rootpos()));
+    }
+
+    /** Where a menu opened from the map goes: the pop-out map while the pointer is in it, so the
+     * menu opens in that window, otherwise the main window's root. */
+    private Widget popupHost() {
+        return((ui.pointerin != null) ? ui.pointerin : ui.root);
     }
 
     /** Centre the map on a tile and zoom in one step (doubling the scale, up to the maximum). */
@@ -2302,6 +2367,10 @@ NMiniMap extends MiniMap {
 
     @Override
     public void mousemove(MouseMoveEvent ev) {
+        if(camdrag != null) {
+            super.mousemove(ev);
+            return;
+        }
         if(wpGrab != null) {
             // Dragging a queued waypoint - don't pan the map along with it.
             dragWaypointTo(ev.c, false);
@@ -2547,8 +2616,9 @@ NMiniMap extends MiniMap {
         try {
             Tex img = disp.img();
             if(img != null) {
-                // Use double precision and round to avoid gaps between tiles
-                Coord2d imgsizDouble = new Coord2d(UI.scale(img.sz())).mul(scaleFactor);
+                // Use double precision and round to avoid gaps between tiles. Sized by the
+                // grid, not the image: relief grids draw at several pixels per tile.
+                Coord2d imgsizDouble = new Coord2d(UI.scale(cmaps)).mul(scaleFactor);
                 imgsz = new Coord((int)Math.round(imgsizDouble.x), (int)Math.round(imgsizDouble.y));
                 g.image(img, ul, imgsz);
             }
@@ -2574,6 +2644,10 @@ NMiniMap extends MiniMap {
             }
             parentWidget = parentWidget.parent;
         }
+
+        java.util.Map<String, GiverState> questStates = MinimapQuestGiverRenderer.states(this);
+        float markScale = scalef();
+        nurgling.localres.LocalResStore nodeQualities = nodeQualities();
 
         for(Coord c : dgext) {
             DisplayGrid dgrid = display[dgext.ri(c)];
@@ -2602,12 +2676,23 @@ NMiniMap extends MiniMap {
                 // markers whose sc is null). Keep sc in sync with where we actually draw
                 // so marker hover -- e.g. thingwall province lines -- works.
                 mark.sc = markPos;
+                boolean questGiver = (mark.m instanceof MapFile.SMarker) && NQuestInfo.isGiverMarker(((MapFile.SMarker)mark.m).res.name);
+                boolean dim = questGiver && MinimapQuestGiverRenderer.dim(questStates, mark.m.nm);
+                if(dim)
+                    MinimapQuestGiverRenderer.beginDim(g);
                 mark.draw(g, markPos);
+                if(dim)
+                    MinimapQuestGiverRenderer.endDim(g);
+                if(questGiver && questStates != null && mark.m.nm != null) {
+                    GiverState qst = questStates.get(mark.m.nm);
+                    if(qst != null)
+                        MinimapQuestGiverRenderer.draw(g, markPos, qst, markScale);
+                }
 
-                // Draw name for quest giver markers (bush/bumling)
+                // Draw name for quest giver markers (bush/bumling/giant toad)
                 if(mark.m instanceof MapFile.SMarker) {
                     MapFile.SMarker sm = (MapFile.SMarker)mark.m;
-                    if((Boolean)NConfig.get(NConfig.Key.showQuestGiverNames) && NParser.checkName(sm.res.name, "small/bush", "small/bumling", "gianttoad") && mark.m.nm != null && !mark.m.nm.isEmpty()) {
+                    if((Boolean)NConfig.get(NConfig.Key.showQuestGiverNames) && questGiver && mark.m.nm != null && !mark.m.nm.isEmpty()) {
                         Text nameText = NStyle.meter.render(mark.m.nm);
                         Coord textPos = markPos.add(0, UI.scale(10));
                         g.aimage(nameText.tex(), textPos, 0.5, 0);
@@ -2617,6 +2702,15 @@ NMiniMap extends MiniMap {
                         Text nameText = NStyle.cmeter.render(mark.m.nm);
                         Coord textPos = markPos.add(0, UI.scale(10));
                         g.aimage(nameText.tex(), textPos, 0.5, 0);
+                    }
+
+                    // A localized resource's quality sits above-right of its icon; its timer is drawn below.
+                    if(nodeQualities != null && nurgling.localres.LocalResCatalog.byIcon(sm.res.name) != null) {
+                        Double q = nodeQuality(nodeQualities, sm);
+                        if(q != null) {
+                            Tex lbl = LabeledMinimapMark.label("q" + Math.round(q)).tex();
+                            g.aimage(lbl, markPos.add(UI.scale(6), -UI.scale(6)), 0, 1);
+                        }
                     }
                 }
             }
@@ -2735,6 +2829,12 @@ NMiniMap extends MiniMap {
             Coord tc = c.sub(sz.div(2)).mul(scalef()).add(dloc.tc);
             DisplayMarker mark = markerat(tc);
             if(mark != null) {
+                if((mark.m instanceof MapFile.SMarker) && mark.m.nm != null && NQuestInfo.isGiverMarker(((MapFile.SMarker)mark.m).res.name)) {
+                    java.util.Map<String, GiverState> states = MinimapQuestGiverRenderer.states(this);
+                    GiverState qst = (states == null) ? null : states.get(mark.m.nm);
+                    if(qst != null && qst.level() != GiverState.Level.NONE)
+                        return(MinimapQuestGiverRenderer.tooltip(mark.m.nm, qst));
+                }
                 /* Thingwalls keep the game's own tooltip, which says more than the name; the timer hint
                  * would replace it. */
                 if(isTimerResource(mark.m) && !NParser.checkName(((MapFile.SMarker) mark.m).res.name, "thingwall"))
@@ -2875,6 +2975,31 @@ NMiniMap extends MiniMap {
         }
     }
 
+    /** Each localized-resource marker's grid id and tile, looked up once; {0, retryAt} while unknown. */
+    private final java.util.Map<MapFile.SMarker, long[]> nodeSpots = new java.util.WeakHashMap<>();
+
+    /** The world's localized resource qualities, or null when none is known (nothing to draw). */
+    private nurgling.localres.LocalResStore nodeQualities() {
+        NGameUI gui = NUtils.getGameUI();
+        if(gui == null || gui.localRes == null || !nurgling.localres.LocalRes.enabled())
+            return null;
+        nurgling.localres.LocalResStore store = gui.localRes.store();
+        return store.isEmpty() ? null : store;
+    }
+
+    private Double nodeQuality(nurgling.localres.LocalResStore store, MapFile.SMarker sm) {
+        long now = System.currentTimeMillis();
+        long[] spot = nodeSpots.get(sm);
+        if(spot == null || (spot[0] == 0 && now >= spot[1])) {
+            nurgling.timers.TimerPlacement.Spot s = nurgling.timers.TimerPlacement.fromSegment(file, sm.seg, sm.tc);
+            spot = (s == null) ? new long[] {0, now + 5000} : new long[] {s.gridId, s.offset.x, s.offset.y};
+            nodeSpots.put(sm, spot);
+        }
+        if(spot[0] == 0)
+            return null;
+        return store.quality(spot[0], (int) spot[1], (int) spot[2]);
+    }
+
     /** Resource markers that take a timer: the localized resources' map icons. */
     public static boolean isTimerResource(MapFile.Marker m) {
         return (m instanceof MapFile.SMarker) && ((MapFile.SMarker) m).res.name.startsWith("gfx/terobjs/mm");
@@ -2974,7 +3099,12 @@ NMiniMap extends MiniMap {
             : L10n.get("timers.map.tip_in", nurgling.timers.TimerDurations.format(t.remaining(now)),
                 nurgling.timers.TimerDurations.formatClock(t.readyAt(), L10n.get("timers.tomorrow")));
         String who = nurgling.timers.TimerStore.isLocalCharacter(t.setBy) ? L10n.get("timers.by_you") : t.setBy;
-        return t.name + " \u2014 " + when + " \u00b7 " + who;
+        String tip = t.name + " \u2014 " + when + " \u00b7 " + who;
+        NGameUI gui = NUtils.getGameUI();
+        nurgling.localres.LocalResStore.Note note = (gui == null || gui.localRes == null) ? null : gui.localRes.note(t);
+        if(note != null && note.at >= t.startedAt)
+            tip += " \u00b7 " + nurgling.localres.LocalRes.describe(note);
+        return tip;
     }
 
     /** The big map's marker search, lowercased, or null when there is none. */
@@ -3018,8 +3148,12 @@ NMiniMap extends MiniMap {
         java.util.List<nurgling.FishLocation> fishLocations = gui.fishLocationService.getFishLocationsForSegment(sessloc.seg.id);
 
         Coord hsz = sz.div(2);
+        // A fish survey saves the same fish at a tile once per gear combination: draw each fish once per tile.
+        java.util.Set<String> drawn = new java.util.HashSet<>();
 
         for(nurgling.FishLocation fishLoc : fishLocations) {
+            if(!drawn.add(fishLoc.getTileCoords() + "|" + fishLoc.getFishResource()))
+                continue;
             // Apply marker search pattern filter to fish names
             if(markerSearchPattern != null && !markerSearchPattern.trim().isEmpty()) {
                 String fishName = fishLoc.getFishName();
@@ -3202,6 +3336,9 @@ NMiniMap extends MiniMap {
 
     @Override
     public boolean mousedown(MouseDownEvent ev) {
+        // Commander mode: a plain left press moves the camera (and drags it along), ahead of everything else.
+        if(commanderPress(ev))
+            return true;
         // Commander mode: a right-click is a squad move, ahead of every other right-click meaning here.
         if(ev.b == 3 && nurgling.sessions.squad.SquadView.minimapClick(this, xlate(ev.c), ev.b))
             return true;
@@ -3272,6 +3409,8 @@ NMiniMap extends MiniMap {
 
     @Override
     public boolean mouseup(MouseUpEvent ev) {
+        if(commanderRelease(ev))
+            return true;
         if((holdGrab != null) && (ev.b == 1))
             endHoldSteer();
         if(wpGrab != null) {

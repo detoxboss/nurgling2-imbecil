@@ -9,6 +9,7 @@ import nurgling.tools.*;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.function.Predicate;
 
 public class TransferToContainer implements Action
@@ -62,6 +63,8 @@ public class TransferToContainer implements Action
             Gob gcont = Finder.findGob(container.gobid);
             if (gcont == null)
                 return Results.FAIL();
+            if (StackSupporter.isFullFor(gcont, container.cap, names(witems)))
+                return Results.SUCCESS();
             PathFinder pf = new PathFinder(gcont);
             pf.isHardMode = true;
             pf.run(gui);
@@ -339,7 +342,7 @@ public class TransferToContainer implements Action
             {
                 return 0;
             }
-            if (item.parent instanceof ItemStack && needsSorting)
+            if (item.parent instanceof ItemStack && (needsSorting || KeptItems.stackHoldsKept(item)))
             {
                 // invxf hands over a copy the server picks; this exact one must be carried over
                 ItemStack sourceStack = (ItemStack) item.parent;
@@ -444,7 +447,8 @@ public class TransferToContainer implements Action
                     int oldstacksize = sourceStack.wmap.size();
                     if (targetInv.getFreeSpace() > 0)
                     {
-                        if (oldstacksize > transfer_size || needsSorting)
+                        // A stack holding a kept item can't move as a whole: this item goes alone
+                        if (oldstacksize > transfer_size || needsSorting || KeptItems.stackHoldsKept(item))
                         {
                             int originalStackSize = sourceStack.wmap.size();
 
@@ -513,6 +517,18 @@ public class TransferToContainer implements Action
                 }
             }
         }
+    }
+
+    private static HashSet<String> names(ArrayList<WItem> witems)
+    {
+        HashSet<String> names = new HashSet<>();
+        for (WItem witem : witems)
+        {
+            String name = ((NGItem) witem.item).name();
+            if (name != null)
+                names.add(name);
+        }
+        return names;
     }
 
     /**
