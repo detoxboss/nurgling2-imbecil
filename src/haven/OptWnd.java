@@ -27,6 +27,7 @@
 package haven;
 
 import haven.render.*;
+import haven.iosys.tk.*;
 import nurgling.*;
 import nurgling.conf.*;
 import nurgling.i18n.L10n;
@@ -35,7 +36,6 @@ import nurgling.widgets.NMiniMapWnd;
 import nurgling.widgets.NSettingsWindow;
 import nurgling.widgets.options.*;
 import java.util.function.*;
-import java.awt.event.KeyEvent;
 import java.util.*;
 
 public class OptWnd extends Window {
@@ -960,21 +960,17 @@ public class OptWnd extends Window {
 	    }
 	}
 
-	private boolean handle(KeyEvent ev) {
-	    switch(ev.getKeyCode()) {
-	    case KeyEvent.VK_SHIFT: case KeyEvent.VK_CONTROL: case KeyEvent.VK_ALT:
-	    case KeyEvent.VK_META: case KeyEvent.VK_WINDOWS:
+	private boolean handle(KeyDownEvent ev) {
+	    if(ev.tkev().key().primary(Key.Std.MODKEYS) != null)
 		return(false);
-	    }
-	    int code = ev.getKeyCode();
-	    if(code == KeyEvent.VK_ESCAPE) {
+	    if(ev.tkev().sym() == Key.Std.ESCAPE) {
 		return(true);
 	    }
-	    if(code == KeyEvent.VK_BACK_SPACE) {
+	    if(ev.tkev().sym() == Key.Std.BACKSPACE) {
 		cmd.set(null);
 		return(true);
 	    }
-	    if(code == KeyEvent.VK_DELETE) {
+	    if(ev.tkev().sym() == Key.Std.DELETE) {
 		cmd.set(KeyMatch.nil);
 		return(true);
 	    }
@@ -1028,7 +1024,7 @@ public class OptWnd extends Window {
 	public boolean keydown(KeyDownEvent ev) {
 	    if(!ev.grabbed)
 		return(super.keydown(ev));
-	    if(handle(ev.awt)) {
+	    if(handle(ev)) {
 		kg.remove();
 		kg = null;
 		cmd = null;

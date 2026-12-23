@@ -106,7 +106,7 @@ public class NCombatReactor extends Widget {
 
     /** Called from NGameUI.globtype; returns true if the key was the reactor's manual-attack trigger. */
     public boolean handleGlobalKey(Widget.GlobKeyEvent ev) {
-        if(kb_attack.key().match(ev.awt)) {
+        if(kb_attack.key().match(ev)) {
             try {
                 controller.onManualAttackTrigger(effectiveEnabled());
             } catch(Throwable e) {

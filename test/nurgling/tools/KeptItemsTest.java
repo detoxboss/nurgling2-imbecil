@@ -81,6 +81,36 @@ class KeptItemsTest {
     }
 
     @Test
+    void replacementRetriesWhileOriginalStillHoldsTheMarkInsteadOfLatchingOut() {
+        KeptItems s = store("world/Alice");
+        NGItem original = item();
+        s.mark(original, RES, NAME, 47.3f);
+
+        // A replacement widget created (e.g. by server-driven native compaction) before the
+        // original it is replacing is destroyed: the mark is still held by `original`.
+        NGItem replacement = item();
+        assertFalse(s.tryClaim(replacement, RES, NAME, 47.3f), "mark is still held by the original");
+        assertFalse(replacement.kept);
+        assertFalse(replacement.keptLookedUp, "must not latch out while the mark could still free up");
+
+        // Original is destroyed and releases the mark.
+        s.release(original);
+
+        // update()'s next tick retries instead of having given up for good.
+        assertTrue(s.tryClaim(replacement, RES, NAME, 47.3f));
+        assertTrue(replacement.kept);
+    }
+
+    @Test
+    void noMatchingMarkLatchesImmediately() {
+        KeptItems s = store("world/Alice");
+        NGItem unrelated = item();
+        assertFalse(s.tryClaim(unrelated, "gfx/invobjs/other", "Other Thing", null));
+        assertTrue(unrelated.keptLookedUp, "nothing will ever match this item; no point re-checking every tick");
+        assertFalse(unrelated.kept);
+    }
+
+    @Test
     void itemsWithoutQualityAndCharactersAreSeparate() {
         KeptItems alice = store("world/Alice");
         alice.mark(item(), "gfx/invobjs/waterskin", "Waterskin", null);

@@ -51,6 +51,7 @@ public class NInventory extends Inventory
     private Widget sortBtnRef;
     private Widget stackSortBtnRef;
     private Widget stackMaxBtnRef;
+    private Widget nativeSortBtnRef;
     short[][] oldinv = null;
     public Gob parentGob = null;
     /** Something this window shows changed (it opened, a tray went in or out, an item's info came in):
@@ -190,67 +191,47 @@ public class NInventory extends Inventory
         }
 
         NWindowDeco deco = (NWindowDeco) wnd.deco;
-        
-        // Add sort button to deco, left of close button
-        // The button updates its position in tick() to stay left of cbtn
+
+        // Buttons are assigned to the same instance fields installMainInv() uses, so
+        // positionTitleBarButtons() lays all of them out - and hides the lowest-priority
+        // ones first when the window is too narrow - the same way it already does for the
+        // main inventory, instead of each button chasing its left neighbor's position every
+        // tick with no floor, which left no way to stop one from running off the window's
+        // left edge (or under the caption/eye button) on a narrow container.
         NInventory thisInv = this;
         IButton sortBtn = new IButton(NStyle.sorti[0].back, NStyle.sorti[1].back, NStyle.sorti[2].back) {
             @Override
             public void click() {
                 SortInventory.sort(thisInv);
             }
-
-            @Override
-            public void tick(double dt) {
-                super.tick(dt);
-                if (deco.cbtn != null) {
-                    Coord cbtnPos = deco.cbtn.c;
-                    c = new Coord(cbtnPos.x - sz.x - UI.scale(2), cbtnPos.y);
-                }
-            }
         };
         sortBtn.settip("Sort Inventory");
         deco.add(sortBtn);
+        sortBtnRef = sortBtn;
 
-        // Initial position left of close button
-        Coord cbtnPos = deco.cbtn.c;
-        sortBtn.c = new Coord(cbtnPos.x - sortBtn.sz.x - UI.scale(2), cbtnPos.y);
-
-        // Stack sort button — left of the sort button, with box-clickable area
-        // Vertically center relative to the sort button
         NHeaderButton stackSortBtn = new NHeaderButton(
                 NStyle.stacksorti[0], NStyle.stacksorti[1], NStyle.stacksorti[2],
-                () -> SortInventory.sortDeep(thisInv)) {
-            @Override
-            public void tick(double dt) {
-                super.tick(dt);
-                if (sortBtn.c != null) {
-                    int centerY = sortBtn.c.y + sortBtn.sz.y / 2 - sz.y / 2;
-                    c = new Coord(sortBtn.c.x - sz.x - UI.scale(2), centerY);
-                }
-            }
-        }.tip("Sort Within Stacks");
+                () -> SortInventory.sortDeep(thisInv)).tip("Sort Within Stacks");
         deco.add(stackSortBtn);
-        int centerY = sortBtn.c.y + sortBtn.sz.y / 2 - stackSortBtn.sz.y / 2;
-        stackSortBtn.c = new Coord(sortBtn.c.x - stackSortBtn.sz.x - UI.scale(2), centerY);
+        stackSortBtnRef = stackSortBtn;
 
-        // Stack-to-max button — left of the stack sort button, with box-clickable area
-        // Vertically center relative to the sort button
         NHeaderButton stackMaxBtn = new NHeaderButton(
                 NStyle.stackmaxi[0], NStyle.stackmaxi[1], NStyle.stackmaxi[2],
-                () -> SortInventory.sortAndStack(thisInv)) {
-            @Override
-            public void tick(double dt) {
-                super.tick(dt);
-                if (stackSortBtn.c != null) {
-                    int centerY = stackSortBtn.c.y + stackSortBtn.sz.y / 2 - sz.y / 2;
-                    c = new Coord(stackSortBtn.c.x - sz.x - UI.scale(2), centerY);
-                }
-            }
-        }.tip("Stack to Max & Sort by Quality");
+                () -> SortInventory.sortAndStack(thisInv)).tip("Stack to Max & Sort by Quality");
         deco.add(stackMaxBtn);
-        int centerY2 = stackSortBtn.c.y + stackSortBtn.sz.y / 2 - stackMaxBtn.sz.y / 2;
-        stackMaxBtn.c = new Coord(stackSortBtn.c.x - stackMaxBtn.sz.x - UI.scale(2), centerY2);
+        stackMaxBtnRef = stackMaxBtn;
+
+        // Native (server-side) sort/compaction menu. Reaches the same request/response
+        // mechanism as the Shift+Right-click gesture, and (unlike that gesture) still works
+        // when every cell holds an item; see Inventory.requestCompactMenu(). That makes it
+        // the only reachable path on a fully packed container, so positionTitleBarButtons()
+        // gives it top priority to stay visible - see its dropOrder.
+        NHeaderButton nativeSortBtn = new NHeaderButton("nurgling/hud/buttons/inv/menu",
+                () -> thisInv.requestCompactMenu(Coord.z)).tip("Native Sort (server, by quality or type)");
+        deco.add(nativeSortBtn);
+        nativeSortBtnRef = nativeSortBtn;
+
+        positionTitleBarButtons();
     }
 
     /**
@@ -1024,6 +1005,14 @@ public class NInventory extends Inventory
             }).tip(nurgling.i18n.L10n.get("inventory.tip.search"));
             deco.add(searchBtn);
 
+            // Native (server-side) sort/compaction menu - the same Shift+Right-click gesture
+            // haven.Inventory exposes, reachable here even when every cell holds an item (a
+            // simulated click would be swallowed by the item's own mousedown first).
+            nativeSortBtnRef = new NHeaderButton("nurgling/hud/buttons/inv/menu", () -> {
+                NInventory.this.requestCompactMenu(Coord.z);
+            }).tip("Native Sort (server, by quality or type)");
+            deco.add(nativeSortBtnRef);
+
             // Stack-to-max button in title bar (merge partial stacks to max size + sort by quality)
             stackMaxBtnRef = new NHeaderButton("nurgling/hud/buttons/inv/stackmax", () -> {
                 SortInventory.sortAndStack(NInventory.this);
@@ -1241,9 +1230,13 @@ public class NInventory extends Inventory
         int safetyGap = UI.scale(4);
 
         // Display order, left-to-right
-        Widget[] displayOrder = { eyeBtn, searchBtn, stackMaxBtnRef, stackSortBtnRef, sortBtnRef, dropperBtn };
-        // Drop priority when crowded: lowest priority (most-droppable) first
-        Widget[] dropOrder = { dropperBtn, sortBtnRef, stackMaxBtnRef, stackSortBtnRef, searchBtn, eyeBtn };
+        Widget[] displayOrder = { eyeBtn, searchBtn, nativeSortBtnRef, stackMaxBtnRef, stackSortBtnRef, sortBtnRef, dropperBtn };
+        // Drop priority when crowded: lowest priority (most-droppable) first. Native sort is
+        // the only way to reach server compaction on a fully packed container (WItem's own
+        // mousedown swallows every right-click, Shift held or not, so the gesture never gets
+        // through there either - see Inventory.requestCompactMenu()), so it drops last: the
+        // client-side trio it complements are the proven fallback and go first instead.
+        Widget[] dropOrder = { dropperBtn, sortBtnRef, stackSortBtnRef, stackMaxBtnRef, searchBtn, eyeBtn, nativeSortBtnRef };
 
         // Reset visibility before recomputing layout
         for (Widget b : displayOrder) if (b != null) b.visible = true;
