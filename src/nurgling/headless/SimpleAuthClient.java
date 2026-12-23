@@ -42,6 +42,13 @@ public class SimpleAuthClient {
                 }
             } catch (AuthClient.Credentials.AuthException e) {
                 response.setError("Authentication failed: " + e.getMessage());
+            } catch (InterruptedException e) {
+                // tryauth() now declares this (toolkit input-event migration) and the only
+                // interrupt this thread ever sees is the caller's own 30s timeout below, racing
+                // this catch against that call's own response.setError("Authentication timeout").
+                // Restore interrupt status and say nothing here - the timeout message is
+                // authoritative, not a misleading "Connection error: null".
+                Thread.currentThread().interrupt();
             } catch (Exception e) {
                 response.setError("Connection error: " + e.getMessage());
                 e.printStackTrace();

@@ -150,8 +150,9 @@ class FocusGuardTest {
     /** As UI.keydown does it. */
     void press(int code, char c) {
         KeyEvent awt = new KeyEvent(SRC, KeyEvent.KEY_PRESSED, 0, 0, code, c);
-        if(!new Widget.KeyDownEvent(awt).dispatch(root))
-            new Widget.GlobKeyEvent(awt).dispatch(root);
+        haven.iosys.tk.AWTToolkit.AWTKeyDownEvent tkev = new haven.iosys.tk.AWTToolkit.AWTKeyDownEvent(awt);
+        if(!new Widget.KeyDownEvent(tkev).dispatch(root))
+            new Widget.GlobKeyEvent(tkev).dispatch(root);
     }
 
     void type(char c) {

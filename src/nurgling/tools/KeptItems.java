@@ -132,8 +132,26 @@ public class KeptItems {
         String res = resName(item);
         if (res == null)
             return;
-        item.keptLookedUp = true;
-        claim(item, res, item.name(), item.quality);
+        tryClaim(item, res, item.name(), item.quality);
+    }
+
+    /**
+     * Claims a mark for the item if one is free, otherwise decides whether it is worth
+     * checking again next tick. Latches {@code keptLookedUp} only when no saved mark could
+     * ever apply to this item - not merely because a matching mark exists but is currently
+     * held by someone else. That someone-else case covers a server-driven widget swap (e.g.
+     * native inventory compaction) where a replacement item is created before the original
+     * it is replacing is destroyed: without this distinction, the replacement would lose its
+     * one lookup attempt to the still-alive original, latch out, and never retry even after
+     * the original's {@link #release} frees the mark a moment later - leaving the mark
+     * orphaned (holder null forever) and the replacement permanently unprotected.
+     */
+    boolean tryClaim(NGItem item, String res, String name, Float q) {
+        if (claim(item, res, name, q))
+            return true;
+        if (!hasMatch(res, name, q))
+            item.keptLookedUp = true;
+        return false;
     }
 
     /** Gives the item the first saved mark that matches it and no other item holds. */
@@ -144,6 +162,15 @@ public class KeptItems {
                 item.kept = true;
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** Whether any saved mark matches this signature, whether or not it is currently held. */
+    private boolean hasMatch(String res, String name, Float q) {
+        for (Entry e : entries) {
+            if (e.matches(res, name, q))
+                return true;
         }
         return false;
     }
